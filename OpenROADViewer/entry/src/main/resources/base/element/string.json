@@ -1,0 +1,36 @@
+{
+    "string": [
+        {
+            "name": "module_desc",
+            "value": "OpenROAD GUI viewer"
+        },
+        {
+            "name": "EntryAbility_desc",
+            "value": "Displays the OpenROAD GUI in a native window"
+        },
+        {
+            "name": "EntryAbility_label",
+            "value": "OpenRoad Studio"
+        },
+        {
+            "name": "GuiAbility_desc",
+            "value": "OpenROAD GUI window"
+        },
+        {
+            "name": "GuiAbility_label",
+            "value": "OpenROAD"
+        },
+        {
+            "name": "WorkbenchAbility_desc",
+            "value": "OpenRoad Studio workbench window"
+        },
+        {
+            "name": "WorkbenchAbility_label",
+            "value": "OpenRoad Studio"
+        },
+        {
+            "name": "reason_pasteboard",
+            "value": "Read the clipboard to paste text into the terminal"
+        }
+    ]
+}

@@ -1,0 +1,6 @@
+{
+  "name": "liborsterm.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "Terminal screen model (VT parsing and scrollback) for OpenROAD Studio."
+}

@@ -1,0 +1,11 @@
+[package]
+name = "orfs-plugin-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Wire format and plugin ABI shared by orfs-hostd and its Rust plugins."
+
+[lib]
+name = "orfs_plugin_api"
+path = "src/lib.rs"

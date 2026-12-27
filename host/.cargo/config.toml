@@ -1,0 +1,9 @@
+# HarmonyOS PC has clang but no "cc" symlink, which the libc build script and
+# rustc's default linker both look for.
+[target.aarch64-unknown-linux-ohos]
+linker = "clang"
+
+[env]
+CC = "clang"
+CXX = "clang++"
+AR = "ar"

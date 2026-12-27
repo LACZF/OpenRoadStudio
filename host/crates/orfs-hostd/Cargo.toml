@@ -1,0 +1,20 @@
+[package]
+name = "orfs-hostd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "HarmonyOS host daemon for the OpenROAD Studio workbench."
+
+[lib]
+name = "orfs_hostd"
+path = "src/lib.rs"
+
+[[bin]]
+name = "orfs-hostd"
+path = "src/main.rs"
+
+[dependencies]
+orfs-plugin-api = { workspace = true }
+libc = { workspace = true }
+libloading = { workspace = true }

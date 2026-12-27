@@ -1,0 +1,604 @@
+diff --git a/.gitignore b/.gitignore
+index 97011f2a0..f44377417 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -111,3 +111,11 @@ bazel-kepler-formal
+ venv/
+ .venv/
+ tmp/
++/.deveco/
++/ORViewer.log
++/ohos/OpenROADViewer/ORViewer.log
++/ohos/host/target/
++/ohos/native/orsterm/target/
++/ohos/qpa-ohos/build/
++/ohos/orfs-assets/__pycache__/
++**.pyc
+diff --git a/Makefile b/Makefile
+new file mode 100644
+index 000000000..8b26a947a
+--- /dev/null
++++ b/Makefile
+@@ -0,0 +1,331 @@
++# Top-level convenience Makefile for OpenROAD-flow-scripts.
++#
++# Single entry point for building the tools and their dependencies and for
++# running the RTL-to-GDS flow.  Run "make help" for the full usage.
++
++.DEFAULT_GOAL := help
++
++# ==============================================================================
++# Configuration (override on the command line with VAR=VALUE)
++# ==============================================================================
++
++# Prefix for the source-built dependencies (cmake, tcl, cudd, lemon,
++# or-tools, fetch-cache, qt5).
++DEPS_PREFIX ?= $(HOME)/orfs-deps
++
++# Qt5 (GUI toolkit) locations.
++QT5_PREFIX ?= $(DEPS_PREFIX)/qt5
++QT5_SRC ?= $(DEPS_PREFIX)/qt5-src
++
++# Homebrew prefix (dependency bottles and LLVM).
++BREW_PREFIX ?= $(shell command -v brew >/dev/null 2>&1 && brew --prefix)
++
++# Parallel jobs for compilation.
++BUILD_THREADS ?= $(shell nproc --all 2>/dev/null || echo 4)
++
++# HarmonyOS GUI host: the "ohos" Qt platform plugin and the OpenROADViewer
++# hap that displays the GUI in a native window.
++OHOS_DIR ?= $(CURDIR)/ohos
++OHOS_QPA_DIR ?= $(OHOS_DIR)/qpa-ohos
++OHOS_VIEWER_DIR ?= $(OHOS_DIR)/OpenROADViewer
++# Workbench host side: the daemon that owns terminals, files and plugins, and
++# the Rust terminal model compiled into the hap.
++OHOS_HOST_DIR ?= $(OHOS_DIR)/host
++OHOS_TERM_DIR ?= $(OHOS_DIR)/native/orsterm
++OHOS_HOSTD ?= $(OHOS_HOST_DIR)/target/release/orfs-hostd
++CARGO ?= cargo
++HOST_PORT ?= 46000
++# OpenROADViewer hap: product in build-profile.json5 and debug/release mode.
++OHOS_VIEWER_PRODUCT ?= default
++OHOS_VIEWER_BUILD_MODE ?= debug
++OHOS_VIEWER_OUT ?= $(OHOS_VIEWER_DIR)/entry/build/$(OHOS_VIEWER_PRODUCT)/outputs/$(OHOS_VIEWER_PRODUCT)
++DEVECO_CLI ?= $(shell command -v devecocli 2>/dev/null)
++OHOS_LLVM ?= $(BREW_PREFIX)/opt/ohos-sdk/native/llvm/bin
++
++# Flow design; any flow/designs/<platform>/<design>/config.mk works.
++DESIGN_CONFIG ?= ./designs/nangate45/gcd/config.mk
++
++# --- Internal ----------------------------------------------------------------
++
++QT_VERSION := 5.15.19
++QTBASE_SRC = $(QT5_SRC)/qtbase-everywhere-src-$(QT_VERSION)
++QTCHARTS_SRC = $(QT5_SRC)/qtcharts-everywhere-src-$(QT_VERSION)
++QTCHARTS_BUILD = $(QT5_SRC)/qtcharts-build
++
++# Runtime library path for the Qt host tools (qmake/moc/rcc/uic).
++# NB: never add $(BREW_PREFIX)/lib here; its libxml2.so.16 shadows the SDK
++# lld's copy and breaks the linker.
++QT_HOST_LIBS = $(BREW_PREFIX)/opt/pcre2/lib:$(BREW_PREFIX)/opt/zstd/lib:$(BREW_PREFIX)/opt/zlib/lib
++
++DEPS_INSTALLER = tools/OpenROAD/etc/DependencyInstaller.sh
++OPENROAD_BUILDER = tools/OpenROAD/etc/Build.sh
++
++.PHONY: help all deps deps-base deps-common qt5 tools openroad yosys klayout \
++        ohos ohos-qpa ohos-host ohos-host-run ohos-host-selftest ohos-term \
++        ohos-viewer ohos-viewer-clean ohos-signature devecocli-check flow gui clean clean-flow
++.NOTPARALLEL:
++
++OPENROAD_USE_VIEWER ?= 1
++
++# ==============================================================================
++# Help
++# ==============================================================================
++
++help:
++	@echo "OpenROAD-flow-scripts: top-level build and flow driver"
++	@echo ""
++	@echo "Usage: make [TARGET] [VAR=VALUE ...]"
++	@echo ""
++	@echo "Main targets:"
++	@echo "  all           Build everything: dependencies, Qt5 and all tools."
++	@echo "  tools         Build all tools: openroad, yosys and klayout."
++	@echo "  flow          Run the RTL-to-GDS flow for DESIGN_CONFIG"
++	@echo "                (default: nangate45/gcd)."
++	@echo "  gui           Run the flow, then open the final database in the"
++	@echo "                OpenROAD GUI (native OpenROADViewer window on"
++	@echo "                HarmonyOS)."
++	@echo "  ohos          Build the HarmonyOS GUI host: the \"ohos\" Qt"
++	@echo "                platform plugin, the orfs-hostd workbench daemon"
++	@echo "                and the OpenROADViewer hap."
++	@echo "  help          Show this help."
++	@echo ""
++	@echo "Tools (components):"
++	@echo "  openroad      Build and install OpenROAD into tools/install/OpenROAD."
++	@echo "                The GUI is enabled automatically when Qt5 is present"
++	@echo "                (build it with 'make qt5')."
++	@echo "  yosys         Build and install Yosys into tools/install/yosys."
++	@echo "  klayout       Install the klayout Python module (GDS merge, DRC/LVS)."
++	@echo ""
++	@echo "Dependencies:"
++	@echo "  deps          All dependencies: Homebrew packages + source builds"
++	@echo "                into DEPS_PREFIX. Idempotent; installed parts are"
++	@echo "                skipped."
++	@echo "  deps-base     Homebrew system packages only."
++	@echo "  deps-common   Source-built dependencies into DEPS_PREFIX:"
++	@echo "                cmake 4.4.4, tcl 8.6.18, cudd, lemon, or-tools 9.15"
++	@echo "                and the CMake FetchContent cache."
++	@echo "  qt5           Qt 5.15.19 (qtbase + qtcharts) into DEPS_PREFIX/qt5."
++	@echo "                Requires the patched source tree in QT5_SRC."
++	@echo ""
++	@echo "HarmonyOS GUI host:"
++	@echo "  ohos          Build the plugin and the viewer (self-contained hap)."
++	@echo "  ohos-qpa      Build the \"ohos\" Qt platform plugin and install it"
++	@echo "  ohos-viewer   Build the OpenROADViewer hap (needs devecocli)."
++	@echo "  ohos-viewer-clean  Remove the OpenROADViewer build outputs."
++	@echo "  ohos-signature     Generate the OpenROADViewer signing materials"
++	@echo "                     (once per machine; FORCE=1 overwrites)."
++	@echo "  (legacy) ohos-host / ohos-host-run / ohos-host-selftest / ohos-term"
++	@echo "                keep the old daemon-backed workbench buildable, but"
++	@echo "                the shipped app no longer needs or uses them."
++	@echo ""
++	@echo "Flow targets:"
++	@echo "  flow          Synthesis through routed GDS (yosys -> floorplan ->"
++	@echo "                place -> cts -> route -> finish).  Incremental:"
++	@echo "                completed stages are skipped."
++	@echo "  gui           'flow' + open 6_final.odb in the GUI.  On HarmonyOS"
++	@echo "                the GUI opens in the native OpenROADViewer window"
++	@echo "                by default; set OPENROAD_USE_VIEWER=0 to serve it"
++	@echo "                over VNC on the first free port from 5900 instead."
++	@echo "                Blocks until closed."
++	@echo ""
++	@echo "Housekeeping:"
++	@echo "  clean         Remove the flow results/logs/reports/objects for"
++	@echo "                DESIGN_CONFIG (same as clean-flow)."
++	@echo "  clean-flow    Same as clean."
++	@echo ""
++	@echo "Variables (override with VAR=VALUE on the command line):"
++	@echo "  DEPS_PREFIX     Dependency install prefix (default: ~/orfs-deps)."
++	@echo "  QT5_SRC         Qt source tree (default: \$$DEPS_PREFIX/qt5-src)."
++	@echo "  BUILD_THREADS   Parallel compilation jobs (default: all cores)."
++	@echo "  DESIGN_CONFIG   Flow design config."
++	@echo ""
++	@echo "GUI runtime variables (export before running openroad -gui):"
++	@echo "  OPENROAD_VIEWER_PORT    Loopback port of the OpenROADViewer hap"
++	@echo "                          (default: 45678)."
++	@echo "  OPENROAD_USE_VIEWER     Set to 0 to serve the GUI over VNC instead"
++	@echo "                          of the native OpenROADViewer window."
++	@echo "  OPENROAD_GUI_SIZE       VNC framebuffer size, WIDTHxHEIGHT"
++	@echo "                          (default: 3120x2080)."
++	@echo "  OPENROAD_GUI_SCALE      UI scale on VNC (default: framebuffer"
++	@echo "                          height / 1400, snapped to 1/4, in 1..2)"
++	@echo "                          and in the viewer (default: 1.5)."
++	@echo "  OPENROAD_DOCK_WIDTH     Left/right panel width in vp on VNC and"
++	@echo "                          in the viewer (default: 220)."
++	@echo "  OPENROAD_CURSOR_SIZE    Mouse cursor size in pixels on VNC."
++	@echo "  QT_QPA_PLATFORM         Override the Qt platform plugin entirely."
++	@echo ""
++	@echo "Examples:"
++	@echo "  make deps qt5 openroad                 # first build, with GUI"
++	@echo "  make all                               # everything"
++	@echo "  make flow DESIGN_CONFIG=./designs/nangate45/ibex/config.mk"
++	@echo "  make gui                               # flow + native GUI window"
++	@echo ""
++
++# ==============================================================================
++# Dependencies
++# ==============================================================================
++
++deps: deps-base deps-common
++
++deps-base:
++	$(DEPS_INSTALLER) -cmake -base
++
++deps-common:
++	$(DEPS_INSTALLER) -cmake -common -prefix=$(DEPS_PREFIX)
++
++# Qt 5.15.19: qtbase + qtcharts from the patched source tree in QT5_SRC.
++# "make install" (qmake's qinstall) drops the linker-attached HarmonyOS code
++# signature, so every installed binary/library/plugin is re-copied with cp -f
++# from the signed build tree.
++qt5:
++	@test -x "$(QTBASE_SRC)/configure" || { \
++	  echo "[ERROR] Qt source tree not found: $(QTBASE_SRC)"; \
++	  echo "        QT5_SRC must contain the patched qtbase and qtcharts"; \
++	  echo "        $(QT_VERSION) sources (default: \$$DEPS_PREFIX/qt5-src)."; \
++	  exit 1; }
++	@if [ ! -f "$(QTBASE_SRC)/.qmake.cache" ]; then \
++	  echo "[INFO] Configuring qtbase in $(QTBASE_SRC)"; \
++	  cd "$(QTBASE_SRC)" && \
++	  LD_LIBRARY_PATH="$(QT_HOST_LIBS):$$LD_LIBRARY_PATH" \
++	  ./configure -prefix "$(QT5_PREFIX)" -platform linux-clang-libc++ \
++	    -opensource -confirm-license -release \
++	    -nomake tests -nomake examples \
++	    -no-opengl -no-xcb -no-dbus -no-cups -no-icu -no-gtk \
++	    -no-warnings-are-errors; \
++	fi
++	LD_LIBRARY_PATH="$(QT_HOST_LIBS):$$LD_LIBRARY_PATH" \
++	$(MAKE) -C "$(QTBASE_SRC)" -j$(BUILD_THREADS)
++	LD_LIBRARY_PATH="$(QT_HOST_LIBS):$$LD_LIBRARY_PATH" \
++	$(MAKE) -C "$(QTBASE_SRC)" install
++	cp -f $(QTBASE_SRC)/bin/* "$(QT5_PREFIX)/bin/"
++	cp -f $(QTBASE_SRC)/lib/libQt5*.so* "$(QT5_PREFIX)/lib/"
++	cp -rf $(QTBASE_SRC)/plugins/* "$(QT5_PREFIX)/plugins/"
++	mkdir -p "$(QT5_PREFIX)/lib"
++	cp -Lf $(BREW_PREFIX)/opt/pcre2/lib/libpcre2-16.so.0 "$(QT5_PREFIX)/lib/"
++	cp -Lf $(BREW_PREFIX)/opt/zstd/lib/libzstd.so.1 "$(QT5_PREFIX)/lib/"
++	cp -Lf $(BREW_PREFIX)/opt/zlib/lib/libz.so "$(QT5_PREFIX)/lib/"
++	cp -Lf $(BREW_PREFIX)/opt/libpng/lib/libpng16.so.16 "$(QT5_PREFIX)/lib/"
++	@if [ ! -f "$(QTCHARTS_BUILD)/Makefile" ]; then \
++	  echo "[INFO] Configuring qtcharts in $(QTCHARTS_BUILD)"; \
++	  mkdir -p "$(QTCHARTS_BUILD)"; \
++	  cd "$(QTCHARTS_BUILD)" && \
++	  LD_LIBRARY_PATH="$(QT_HOST_LIBS):$$LD_LIBRARY_PATH" \
++	  "$(QT5_PREFIX)/bin/qmake" "$(QTCHARTS_SRC)/qtcharts.pro"; \
++	fi
++	LD_LIBRARY_PATH="$(QT_HOST_LIBS):$$LD_LIBRARY_PATH" \
++	$(MAKE) -C "$(QTCHARTS_BUILD)" -j$(BUILD_THREADS)
++	LD_LIBRARY_PATH="$(QT_HOST_LIBS):$$LD_LIBRARY_PATH" \
++	$(MAKE) -C "$(QTCHARTS_BUILD)" install
++	cp -f $(QTCHARTS_BUILD)/lib/libQt5*.so* "$(QT5_PREFIX)/lib/"
++	@echo "[INFO] Qt installed in $(QT5_PREFIX)"
++
++# ==============================================================================
++# Tools
++# ==============================================================================
++
++tools: openroad yosys klayout
++
++all: deps qt5 tools
++
++# OpenROAD: etc/Build.sh selects the CMake build automatically on HarmonyOS
++# and installs into tools/install/OpenROAD, restoring the signed binaries
++# itself.  The GUI is enabled when Qt5 is installed (make qt5).
++openroad:
++	$(OPENROAD_BUILDER) -prefix=$(CURDIR)/tools/install/OpenROAD \
++	  -threads=$(BUILD_THREADS)
++
++# Yosys: build_openroad.sh knows the HarmonyOS flags; -s skips OpenROAD,
++# -o selects the local (non-Docker) build.  --no_init skips the recursive
++# git-submodule update: the sv-elab/slang submodule trees are already
++# populated from the FetchContent cache and GitHub clones are unreliable.
++yosys:
++	./build_openroad.sh --no_init -o -s -t $(BUILD_THREADS)
++
++# klayout: Python module built from the patched sdist in tools/klayout.
++# --break-system-packages: the Homebrew python marks itself externally
++# managed (PEP 668); installing into it is intended here.
++klayout:
++	PATH="$(BREW_PREFIX)/opt/llvm/bin:$$PATH" \
++	CFLAGS="-O2 -fno-emulated-tls -I$(BREW_PREFIX)/include" \
++	CXXFLAGS="-O2 -fno-emulated-tls -I$(BREW_PREFIX)/include" \
++	python3 -m pip install --break-system-packages --force-reinstall \
++	  ./tools/klayout
++
++# ==============================================================================
++# HarmonyOS GUI host
++# ==============================================================================
++
++ohos: ohos-qpa ohos-viewer
++
++devecocli-check:
++	@test -n "$(DEVECO_CLI)"
++
++ohos-qpa:
++	cmake -S $(OHOS_QPA_DIR) -B $(OHOS_QPA_DIR)/build \
++	    -DCMAKE_BUILD_TYPE=Release \
++	    -DQt5_DIR=$(QT5_PREFIX)/lib/cmake/Qt5 \
++	    -DQt5FontDatabaseSupport_DIR=$(QT5_PREFIX)/lib/cmake/Qt5FontDatabaseSupport \
++	    -DCMAKE_C_COMPILER=$(OHOS_LLVM)/clang \
++	    -DCMAKE_CXX_COMPILER=$(OHOS_LLVM)/clang++
++	cmake --build $(OHOS_QPA_DIR)/build -j $(BUILD_THREADS)
++	cp -f $(OHOS_QPA_DIR)/build/platforms/libqohos.so $(QT5_PREFIX)/plugins/platforms/libqohos.so.new
++	mv -f $(QT5_PREFIX)/plugins/platforms/libqohos.so.new $(QT5_PREFIX)/plugins/platforms/libqohos.so
++
++ohos-host:
++	cd $(OHOS_HOST_DIR) && $(CARGO) build --release
++	@echo "[INFO] host daemon: $(OHOS_HOSTD)"
++
++# Foreground: the workbench connects to this, and terminals live in it, so it
++# is started once per desktop session rather than per tab.
++ohos-host-run: ohos-host
++	$(OHOS_HOSTD) --port $(HOST_PORT) --plugin-dir $(OHOS_HOST_DIR)/target/release
++
++ohos-host-selftest: ohos-host
++	$(OHOS_HOSTD) --selftest --plugin-dir $(OHOS_HOST_DIR)/target/release
++
++ohos-term:
++	cd $(OHOS_TERM_DIR) && $(CARGO) build --release
++	mkdir -p $(OHOS_VIEWER_DIR)/entry/libs/arm64-v8a
++	cp -f $(OHOS_TERM_DIR)/target/release/liborsterm.so $(OHOS_VIEWER_DIR)/entry/libs/arm64-v8a/liborsterm.so
++
++# Generate the OpenROADViewer signing materials and write them into
++# ohos/OpenROADViewer/build-profile.json5 (not tracked; machine specific).
++# Needs "devecocli auth login" once.  Pass FORCE=1 to overwrite existing
++# materials.
++ohos-signature: devecocli-check
++	cd $(OHOS_VIEWER_DIR) && $(DEVECO_CLI) signature generate --product $(OHOS_VIEWER_PRODUCT) $(if $(filter 1,$(FORCE)),--force)
++
++ohos-viewer: ohos-term devecocli-check
++	cd $(OHOS_VIEWER_DIR) && $(DEVECO_CLI) build --product $(OHOS_VIEWER_PRODUCT) --modules entry@default --build-mode $(OHOS_VIEWER_BUILD_MODE)
++	@echo "[INFO] OpenROADViewer hap:" && ls -1 $(OHOS_VIEWER_OUT)/*.hap
++
++ohos-viewer-clean: devecocli-check
++	cd $(OHOS_VIEWER_DIR) && $(DEVECO_CLI) build clean
++
++# ==============================================================================
++# Flow
++# ==============================================================================
++
++flow:
++	$(MAKE) -C flow DESIGN_CONFIG=$(DESIGN_CONFIG)
++
++# QT_QPA_PLATFORM is exported as "offscreen" by flow/scripts/variables.mk,
++# which would make the GUI invisible.  Pass the caller's value through so an
++# unset variable reaches openroad empty and its own display detection runs.
++gui:
++	$(MAKE) -C flow DESIGN_CONFIG=$(DESIGN_CONFIG)
++	$(MAKE) -C flow DESIGN_CONFIG=$(DESIGN_CONFIG) gui_final \
++	    QT_QPA_PLATFORM=$(QT_QPA_PLATFORM) \
++	    OPENROAD_VIEWER_PORT=$(OPENROAD_VIEWER_PORT) \
++	    OPENROAD_VIEWER_BUNDLE=com.example.OpenRoad.Studio \
++	    OPENROAD_VIEWER_ABILITY=EntryAbility \
++	    OPENROAD_USE_VIEWER=$(OPENROAD_USE_VIEWER) \
++	    OPENROAD_VIEWER_FPS=$(OPENROAD_VIEWER_FPS) \
++	    OPENROAD_GUI_SIZE=$(OPENROAD_GUI_SIZE) \
++	    OPENROAD_VNC_VIEWER_BUNDLE=$(OPENROAD_VNC_VIEWER_BUNDLE) \
++	    OPENROAD_VNC_VIEWER_ABILITY=$(OPENROAD_VNC_VIEWER_ABILITY)
++
++clean: clean-flow
++
++clean-flow:
++	$(MAKE) -C flow DESIGN_CONFIG=$(DESIGN_CONFIG) clean
+diff --git a/build_openroad.sh b/build_openroad.sh
+index 40a3cc692..db4251e7c 100755
+--- a/build_openroad.sh
++++ b/build_openroad.sh
+@@ -252,7 +252,7 @@ if [ ! -z "${OPENROAD_ONLY+x}" ]; then
+ fi
+ 
+ if [[ "$PROC" == "-1" ]]; then
+-        if [[ "$OSTYPE" == "linux-gnu"* ]]; then
++        if [[ "$OSTYPE" == "linux-gnu"* || "$(uname -s)" == "HarmonyOS" ]]; then
+                 PROC=$(nproc --all)
+         elif [[ "$OSTYPE" == "darwin"* ]]; then
+                 PROC=$(sysctl -n hw.ncpu)
+@@ -374,6 +374,30 @@ __local_build()
+                 export LIBRARY_PATH="${_joined_paths}${LIBRARY_PATH:+:$LIBRARY_PATH}"
+                 echo "[INFO] General LIBRARY_PATH=$LIBRARY_PATH"
+         fi
++        # HarmonyOS (OpenHarmony PC): build with the Homebrew LLVM and
++        # native TLS to match the Homebrew bottles. tools/OpenROAD's
++        # Build.sh adds the OpenROAD-specific CMake flags itself; Yosys
++        # gets its flags through YOSYS_ARGS below.
++        if [[ "$(uname -s)" == "HarmonyOS" ]]; then
++                _hos_brew="$(brew --prefix)"
++                if [[ ! -x "${_hos_brew}/opt/llvm/bin/clang" || ! -x "${_hos_brew}/opt/llvm/bin/clang++" ]]; then
++                        echo "[ERROR] Homebrew LLVM not found or broken. Run: brew install llvm" >&2
++                        exit 1
++                fi
++                export CC="${_hos_brew}/opt/llvm/bin/clang"
++                export CXX="${_hos_brew}/opt/llvm/bin/clang++"
++                export PATH="${_hos_brew}/opt/llvm/bin:${_hos_brew}/opt/bison/bin:${_hos_brew}/opt/flex/bin:${PATH}"
++                # CMake has no HarmonyOS platform; every try_compile and
++                # find module misbehaves without mapping it to Linux.
++                YOSYS_ARGS+=" -DCMAKE_SYSTEM_NAME=Linux"
++                # The Homebrew LLVM defaults to its ohos target, which
++                # enables emulated TLS; the bottles use native TLS.
++                YOSYS_ARGS+=" -DCMAKE_C_FLAGS=-fno-emulated-tls"
++                YOSYS_ARGS+=" -DCMAKE_CXX_FLAGS=-fno-emulated-tls"
++                # The brew readline is keg-only; without the prefix CMake
++                # cannot find it and the viz pass fails to link.
++                YOSYS_ARGS+=" -DCMAKE_PREFIX_PATH=${_hos_brew}/opt/readline"
++        fi
+         # EL8: the default GCC 8 is too old for Yosys, which needs C++20.
+         # It stays active for kepler-formal, which uses the host compiler
+         # where no downloaded clang is registered (aarch64).
+@@ -414,20 +438,37 @@ __local_build()
+                 ${YOSYS_ARGS}
+         ${NICE} cmake --build tools/yosys/build --target install -j "${PROC}"
+ 
+-        echo "[INFO FLW-0031] Installing kepler-formal"
+-        # etc/kepler-formal pins kepler-formal; Bazel downloads it, its
+-        # dependencies and the compiler. See etc/kepler-formal/README.md.
+-        if ! command -v bazelisk &> /dev/null; then
+-                echo "[ERROR FLW-0034] kepler-formal needs bazelisk; run etc/DependencyInstaller.sh -common." >&2
+-                exit 1
++        # On HarmonyOS, the executables cmake --install produces are
++        # rejected by the exec policy (Operation not permitted): only the
++        # linker-attached signature, preserved by cp, authorizes exec, and
++        # cmake's install drops it. Re-copy each installed executable from
++        # its signed build-dir original. Scripts such as yosys-config and
++        # yosys-smtbmc are not affected.
++        if [[ "$(uname -s)" == "HarmonyOS" ]]; then
++                cp -f tools/yosys/build/yosys "${INSTALL_PATH}/yosys/bin/yosys"
++                cp -f tools/yosys/build/yosys-abc "${INSTALL_PATH}/yosys/bin/yosys-abc"
+         fi
+-        KEPLER_PREFIX="${INSTALL_PATH}/kepler-formal"
+-        if [[ "${KEPLER_PREFIX}" != /* ]]; then
+-                KEPLER_PREFIX="$(pwd)/${KEPLER_PREFIX}"
++
++        if [[ "$(uname -s)" == "HarmonyOS" ]]; then
++                # kepler-formal needs Bazel, which hermetically downloads
++                # glibc-based toolchains that cannot run on HarmonyOS.
++                echo "[INFO FLW-0031] Skipping kepler-formal on HarmonyOS: Bazel is not supported."
++        else
++                echo "[INFO FLW-0031] Installing kepler-formal"
++                # etc/kepler-formal pins kepler-formal; Bazel downloads it, its
++                # dependencies and the compiler. See etc/kepler-formal/README.md.
++                if ! command -v bazelisk &> /dev/null; then
++                        echo "[ERROR FLW-0034] kepler-formal needs bazelisk; run etc/DependencyInstaller.sh -common." >&2
++                        exit 1
++                fi
++                KEPLER_PREFIX="${INSTALL_PATH}/kepler-formal"
++                if [[ "${KEPLER_PREFIX}" != /* ]]; then
++                        KEPLER_PREFIX="$(pwd)/${KEPLER_PREFIX}"
++                fi
++                (cd "${DIR}/etc/kepler-formal" && \
++                        ${NICE} bazelisk run --jobs="${PROC}" //:install -- "${KEPLER_PREFIX}" && \
++                        ./install_licenses.sh "${KEPLER_PREFIX}")
+         fi
+-        (cd "${DIR}/etc/kepler-formal" && \
+-                ${NICE} bazelisk run --jobs="${PROC}" //:install -- "${KEPLER_PREFIX}" && \
+-                ./install_licenses.sh "${KEPLER_PREFIX}")
+ 
+         if [ ${WITH_VERIFIC} -eq 1 ]; then
+                 echo "[INFO FLW-0032] Cleaning up Verific components."
+diff --git a/etc/DependencyInstaller.sh b/etc/DependencyInstaller.sh
+index 9b17655a9..b255b4b0b 100755
+--- a/etc/DependencyInstaller.sh
++++ b/etc/DependencyInstaller.sh
+@@ -125,6 +125,26 @@ if sys.version_info < (3, 12):
+ '
+ }
+ 
++# HarmonyOS refuses to load unsigned shared objects; wheel libraries
++# extracted by pip are unsigned. Re-sign every extension module under the
++# Python user site-packages with the SDK binary-sign-tool in self-sign
++# mode. The tool writes the signed copy to a separate file; cp preserves
++# the signature when putting it back in place.
++_harmonyosSignPythonExtensions() {
++    local site_dir so tmp
++    site_dir=$(python3 -c "import site; print(site.getusersitepackages())")
++    [[ -d "${site_dir}" ]] || return 0
++    for so in $(find "${site_dir}" -name "*.so*"); do
++        tmp=$(mktemp)
++        if binary-sign-tool sign -selfSign 1 -inFile "${so}" -outFile "${tmp}" >/dev/null 2>&1; then
++            cp -f "${tmp}" "${so}"
++        else
++            echo "WARNING: failed to sign ${so}" >&2
++        fi
++        rm -f "${tmp}"
++    done
++}
++
+ _installPipCommon() {
+     local lockfile piplock
+     lockfile="${_script_dir}/requirements-common_lock.txt"
+@@ -154,12 +174,51 @@ _installPipCommon() {
+         # it does not match an extras-bearing pin such as
+         # googleapis-common-protos[grpc]==X against a plain request for the same
+         # package. Raise pip first, from its own hashed lock.
++        local pipUserFlags=()
++        local lockfileToInstall="${lockfile}"
++        if [[ "$(uname -s)" == "HarmonyOS" ]]; then
++            # The Homebrew Python is externally managed (PEP 668); installs
++            # into it need this flag.
++            pipUserFlags+=(--break-system-packages)
++            # The default TMPDIR (/data/storage/el2/base/cache) sits on a
++            # mount that refuses to load unsigned shared libraries, which
++            # breaks sdist builds (Cython's .so fails to import). Build
++            # under $HOME, where dlopen works.
++            export TMPDIR="${HOME}/.cache/pip-tmp"
++            mkdir -p "${TMPDIR}"
++            # klayout publishes no musl wheel and its source build fails on
++            # HarmonyOS, so the GDS-written finish step is unavailable
++            # there. Drop it, with its continuation hash lines, from the
++            # lock; everything else has musl wheels.
++            # pyyaml 6.0.3 ships no musl wheel and its sdist needs Cython
++            # whose wheel libraries are unsigned (see below), so the build
++            # cannot run; 6.0.4 publishes a musl wheel. Replace the hashed
++            # 6.0.3 pin block with a 6.0.4 pin hashed against that wheel
++            # (the file's other hashes put pip in require-hashes mode).
++            # Note: grpcio's musl wheel segfaults on import under the
++            # HarmonyOS musl, but its pin must stay so pip's hashed
++            # resolution keeps working; nothing in the flow imports it.
++            lockfileToInstall=$(mktemp)
++            awk '/^klayout==/{skip=1}
++                 skip { if ($0 !~ /\\$/) skip=0; next }
++                 /^pyyaml==6\.0\.3 \\$/ {
++                     print "pyyaml==6.0.4 \\"
++                     print "    --hash=sha256:8e0cd755ce5e9009fd95f9c553e5942478feb8f7dffa19435641fcdc3c20e8ca"
++                     skip=1; next }
++                 { print }' "${lockfile}" > "${lockfileToInstall}"
++        fi
+         if [[ $(id -u) == 0 ]]; then
+-            python3 -m pip install --no-cache-dir --upgrade --require-hashes -r "$piplock"
+-            python3 -m pip install --no-cache-dir -r "$lockfile"
++            python3 -m pip install --no-cache-dir "${pipUserFlags[@]}" --upgrade --require-hashes -r "$piplock"
++            python3 -m pip install --no-cache-dir "${pipUserFlags[@]}" -r "$lockfileToInstall"
+         else
+-            python3 -m pip install --no-cache-dir --user --upgrade --require-hashes -r "$piplock"
+-            python3 -m pip install --no-cache-dir --user -r "$lockfile"
++            python3 -m pip install --no-cache-dir "${pipUserFlags[@]}" --user --upgrade --require-hashes -r "$piplock"
++            python3 -m pip install --no-cache-dir "${pipUserFlags[@]}" --user -r "$lockfileToInstall"
++        fi
++        if [[ "${lockfileToInstall}" != "${lockfile}" ]]; then
++            rm -f "${lockfileToInstall}"
++        fi
++        if [[ "$(uname -s)" == "HarmonyOS" ]]; then
++            _harmonyosSignPythonExtensions
+         fi
+     fi
+ }
+@@ -410,6 +469,12 @@ constantBuildDir="false"
+ CI="no"
+ # OpenROAD build system to install dependencies for: bazel or cmake
+ buildSystem="bazel"
++# Bazel hermetically downloads glibc-based toolchains and prebuilt
++# dependencies, which cannot run on HarmonyOS (musl); the CMake build is
++# the only option there.
++if [[ "$(uname -s)" == "HarmonyOS" ]]; then
++    buildSystem="cmake"
++fi
+ 
+ # default values, can be overwritten by cmdline args
+ while [ "$#" -gt 0 ]; do
+@@ -507,6 +572,13 @@ case "${platform}" in
+         fi
+         os="Darwin"
+         ;;
++    "HarmonyOS" )
++        if [[ $(id -u) == 0 ]]; then
++            echo "ERROR: cannot install on HarmonyOS with root or sudo." >&2
++            exit 1
++        fi
++        os="HarmonyOS"
++        ;;
+     *)
+         echo "${platform} is not supported" >&2
+         _help
+@@ -602,6 +674,15 @@ case "${os}" in
+             _installPipCommon
+         fi
+         ;;
++    "HarmonyOS" )
++        if [[ ${CI} == "yes" ]]; then
++            echo "WARNING: Installing CI dependencies is not supported on HarmonyOS" >&2
++        fi
++        _installORDependencies
++        if [[ "${option}" == "common" || "${option}" == "all" ]]; then
++            _installPipCommon
++        fi
++        ;;
+     *)
+         echo "unsupported system: ${os}" >&2
+         _help
+diff --git a/run.sh b/run.sh
+new file mode 100644
+index 000000000..becd30a0c
+--- /dev/null
++++ b/run.sh
+@@ -0,0 +1,21 @@
++#!/bin/sh
++
++# OPENROAD_QPA_DEBUG logs every input message and every frame read: it is
++# useful when clicks are lost, but it makes the GUI crawl (and fills the log).
++# export OPENROAD_QPA_DEBUG=1
++# export QT_SCALE_FACTOR=2
++# export QT_QPA_PLATFORM=vnc:size=3120x2080
++
++# make openroad
++# export OPENROAD_VIEWER_BUNDLE=com.example.OpenRoad.Studio
++# export OPENROAD_VIEWER_ABILITY=EntryAbility
++# make gui OPENROAD_USE_VIEWER=1 2>&1 | tee ORViewer.log
++
++# make openroad                       # 如已是最新可跳过
++# aa force-stop com.openroad.viewer
++# make ohos-viewer
++# cd ohos/OpenROADViewer && devecocli run --skip-build
++# export OPENROAD_QPA_DEBUG=1
++# export OPENROAD_VIEWER_BUNDLE=com.example.OpenRoad.Studio
++# export OPENROAD_VIEWER_ABILITY=EntryAbility
++make gui OPENROAD_USE_VIEWER=1 2>&1 | tee ORViewer.log

@@ -1,0 +1,17 @@
+# Build outputs and local tool state
+OpenROADViewer/entry/build/
+OpenROADViewer/entry/.cxx/
+OpenROADViewer/entry/oh_modules/
+OpenROADViewer/.hvigor/
+OpenROADViewer/.bitfun/
+OpenROADViewer/oh_modules/
+OpenROADViewer/ORViewer.log
+OpenROADViewer/build-profile.json5.bak
+OpenROADViewer/entry/libs/
+qpa-ohos/build/
+host/target/
+native/orsterm/target/
+orfs-assets/__pycache__/
+**/__pycache__/
+*.pyc
+*.log

@@ -1,0 +1,13 @@
+diff --git a/passes/cmds/CMakeLists.txt b/passes/cmds/CMakeLists.txt
+index 64cf330ee..fbace31e6 100644
+--- a/passes/cmds/CMakeLists.txt
++++ b/passes/cmds/CMakeLists.txt
+@@ -36,6 +36,8 @@ yosys_pass(show
+ )
+ yosys_pass(viz
+ 	viz.cc
++	LIBRARIES
++		$<${YOSYS_ENABLE_READLINE}:PkgConfig::readline>
+ )
+ yosys_pass(rename
+ 	rename.cc

@@ -1,0 +1,17 @@
+[package]
+name = "orfs-term"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Terminal screen model for the OpenROAD Studio workbench (Node-API)."
+
+[lib]
+name = "orsterm"
+crate-type = ["cdylib"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = 3

@@ -1,0 +1,194 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="lib/codemirror.css">
+<style>
+  html, body { height: 100%; margin: 0; background: #1e1e1e; overflow: hidden; }
+  #editor { position: absolute; top: 0; left: 0; right: 0; bottom: 0; }
+  .CodeMirror {
+    height: 100% !important; background: #1e1e1e; color: #cccccc;
+    font-family: monospace; font-size: 13px; line-height: 18px;
+  }
+  .CodeMirror-gutters { background: #1e1e1e; border-right: 1px solid #2b2b2b; }
+  .CodeMirror-linenumber { color: #5a5a5a; }
+  .CodeMirror-cursor { border-left: 2px solid #4ea1e0; }
+  .CodeMirror-selected { background: #264f78 !important; }
+  .CodeMirror, .CodeMirror-scroll { touch-action: none; -webkit-overflow-scrolling: touch; }
+  .CodeMirror-activeline-background { background: #263b4f; }
+  .cm-s-default .cm-keyword { color: #569cd6; }
+  .cm-s-default .cm-atom { color: #569cd6; }
+  .cm-s-default .cm-number { color: #b5cea8; }
+  .cm-s-default .cm-def { color: #dcdcaa; }
+  .cm-s-default .cm-variable { color: #9cdcfe; }
+  .cm-s-default .cm-variable-2 { color: #9cdcfe; }
+  .cm-s-default .cm-property { color: #9cdcfe; }
+  .cm-s-default .cm-operator { color: #d4d4d4; }
+  .cm-s-default .cm-comment { color: #6a9955; }
+  .cm-s-default .cm-string { color: #ce9178; }
+  .cm-s-default .cm-string-2 { color: #ce9178; }
+  .cm-s-default .cm-meta { color: #c586c0; }
+  .cm-s-default .cm-builtin { color: #4ec9b0; }
+  .cm-s-default .cm-tag { color: #569cd6; }
+  .cm-s-default .cm-attribute { color: #9cdcfe; }
+  .cm-s-default .cm-header { color: #569cd6; }
+  .cm-s-default .cm-link { color: #4ea1e0; }
+</style>
+</head>
+<body>
+<div id="editor"></div>
+<script src="lib/codemirror.js"></script>
+<script src="mode/clike/clike.js"></script>
+<script src="mode/javascript/javascript.js"></script>
+<script src="mode/python/python.js"></script>
+<script src="mode/tcl/tcl.js"></script>
+<script src="mode/verilog/verilog.js"></script>
+<script src="mode/shell/shell.js"></script>
+<script src="mode/yaml/yaml.js"></script>
+<script src="mode/xml/xml.js"></script>
+<script src="mode/markdown/markdown.js"></script>
+<script src="addon/edit/matchbrackets.js"></script>
+<script src="addon/edit/closebrackets.js"></script>
+<script src="addon/selection/active-line.js"></script>
+<script>
+  var cm = CodeMirror(document.getElementById('editor'), {
+    value: '',
+    mode: 'text/plain',
+    lineNumbers: true,
+    styleActiveLine: true,
+    matchBrackets: true,
+    autoCloseBrackets: true,
+    indentUnit: 4,
+    tabSize: 4,
+    lineWrapping: false
+  });
+  var ready = false;
+  var changeTimer = null;
+  var bridge = function () { return (window.orfs && window.orfs) ? window.orfs : null; };
+
+  window.setDoc = function (text, mode) {
+    ready = false;
+    cm.setOption('mode', mode || 'text/plain');
+    cm.setValue(text || '');
+    cm.clearHistory();
+    cm.setCursor({ line: 0, ch: 0 });
+    ready = true;
+    cm.refresh();
+    emitCursor();
+    var b = bridge();
+    if (b && b.onReady) b.onReady();
+  };
+
+  function emitCursor() {
+    var b = bridge();
+    if (b && b.onCursor) {
+      var c = cm.getCursor();
+      b.onCursor(c.line + 1, c.ch + 1);
+    }
+  }
+  cm.on('cursorActivity', emitCursor);
+  window.addEventListener('contextmenu', function (e) {
+    e.preventDefault();
+    var b = bridge();
+    if (b && b.onContext) b.onContext(e.clientX, e.clientY);
+  });
+  window.orfsGetDoc = function () { return cm.getValue(); };
+  window.setReadOnly = function (ro) { cm.setOption('readOnly', ro ? 'nocursor' : false); };
+  window.focusEditor = function () { cm.focus(); };
+  window.setFont = function (family, size, lineHeight) {
+    var el = document.querySelector('.CodeMirror');
+    if (!el) return;
+    if (family) el.style.fontFamily = family;
+    if (size) el.style.fontSize = size + 'px';
+    if (lineHeight) el.style.lineHeight = lineHeight + 'px';
+    cm.refresh();
+  };
+  window.blurEditor = function () {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    var input = cm.getInputField();
+    if (input && input.blur) input.blur();
+  };
+
+  cm.on('change', function () {
+    if (!ready) return;
+    var b = bridge();
+    if (b && b.onChange) {
+      if (changeTimer) clearTimeout(changeTimer);
+      changeTimer = setTimeout(function () { b.onChange(cm.getValue()); }, 250);
+    }
+  });
+
+  // Touch scrolling: the editor is used on a touch screen where dragging a
+  // CodeMirror scroller does not always pan.  Drive the scroller directly and
+  // let a drag pick a single axis (vertical scroll by default).
+  (function () {
+    var scroller = cm.getScrollerElement();
+    var startX = 0, startY = 0, startLeft = 0, startTop = 0;
+    var active = false, axis = '';
+    scroller.addEventListener('touchstart', function (e) {
+      if (e.touches.length !== 1) { active = false; return; }
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      startLeft = scroller.scrollLeft;
+      startTop = scroller.scrollTop;
+      active = true;
+      axis = '';
+    }, { passive: true });
+    scroller.addEventListener('touchmove', function (e) {
+      if (!active || e.touches.length !== 1) return;
+      var dx = startX - e.touches[0].clientX;
+      var dy = startY - e.touches[0].clientY;
+      if (!axis && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
+        axis = Math.abs(dy) >= Math.abs(dx) ? 'y' : 'x';
+      }
+      if (!axis) return;
+      e.preventDefault();
+      if (axis === 'y') scroller.scrollTop = startTop + dy;
+      else scroller.scrollLeft = startLeft + dx;
+    }, { passive: false });
+    function finishTouch() { active = false; axis = ''; }
+    scroller.addEventListener('touchend', finishTouch);
+    scroller.addEventListener('touchcancel', finishTouch);
+  })();
+
+  cm.setOption('extraKeys', {
+    'Ctrl-S': function () {
+      var b = bridge();
+      if (b && b.onSave) b.onSave(cm.getValue());
+    }
+  });
+
+  // Alt+drag rectangular selection: one selection range per line between the
+  // anchor cell and the current cell.
+  var rectAnchor = null;
+  cm.on('mousedown', function (editor, event) {
+    if (!event.altKey) return;
+    event.preventDefault();
+    rectAnchor = editor.coordsChar({ left: event.clientX, top: event.clientY });
+    editor.setSelections([{ anchor: rectAnchor, head: rectAnchor }]);
+    function onMove(ev) {
+      if (!rectAnchor) return;
+      var head = editor.coordsChar({ left: ev.clientX, top: ev.clientY });
+      var l1 = Math.min(rectAnchor.line, head.line);
+      var l2 = Math.max(rectAnchor.line, head.line);
+      var c1 = Math.min(rectAnchor.ch, head.ch);
+      var c2 = Math.max(rectAnchor.ch, head.ch);
+      var ranges = [];
+      for (var line = l1; line <= l2; line++) {
+        ranges.push({ anchor: { line: line, ch: c1 }, head: { line: line, ch: c2 } });
+      }
+      editor.setSelections(ranges);
+      ev.preventDefault();
+    }
+    function onUp() {
+      rectAnchor = null;
+      document.removeEventListener('mousemove', onMove, true);
+      document.removeEventListener('mouseup', onUp, true);
+    }
+    document.addEventListener('mousemove', onMove, true);
+    document.addEventListener('mouseup', onUp, true);
+  }, true);
+</script>
+</body>
+</html>

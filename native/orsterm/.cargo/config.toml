@@ -1,0 +1,8 @@
+# Same as the host daemon: HarmonyOS ships clang without a "cc" alias.
+[target.aarch64-unknown-linux-ohos]
+linker = "clang"
+
+[env]
+CC = "clang"
+CXX = "clang++"
+AR = "ar"

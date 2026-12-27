@@ -1,0 +1,6 @@
+{
+  "name": "liborpty.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "In-app pty shell for OpenROAD Studio."
+}

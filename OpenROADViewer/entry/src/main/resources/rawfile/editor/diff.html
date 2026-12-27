@@ -1,0 +1,351 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="lib/codemirror.css">
+<style>
+  html, body { height: 100%; margin: 0; background: #1e1e1e; overflow: hidden; color: #cccccc; }
+  body { font-family: -apple-system, "Segoe UI", "HarmonyOS Sans", sans-serif; }
+  #root { position: fixed; inset: 0; display: flex; flex-direction: column; }
+  .headers { display: flex; height: 30px; flex: none; background: #252526; border-bottom: 1px solid #2b2b2b; }
+  .phead { flex: 1; min-width: 0; display: flex; align-items: center; padding: 0 10px; font-size: 11px; overflow: hidden; }
+  .phead.left { border-right: 1px solid #2b2b2b; }
+  .plabel { color: #9d9d9d; flex: none; }
+  .ppath { color: #c8c8c8; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pgap { width: 32px; flex: none; background: #1e1e1e; border-right: 1px solid #2b2b2b; }
+  #scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; position: relative; }
+  #content { position: relative; }
+  #rows { position: relative; }
+  .drow { display: flex; width: 100%; }
+  .dcell { width: calc(50% - 16px); min-width: 0; display: flex; align-items: stretch; box-sizing: border-box; }
+  .dmid { width: 32px; flex: none; box-sizing: border-box; border-left: 1px solid #2b2b2b; border-right: 1px solid #2b2b2b; background: #1e1e1e; }
+  .ln {
+    width: 46px; flex: none; text-align: right; padding-right: 10px; box-sizing: border-box;
+    color: #6e7681; user-select: none; -webkit-user-select: none; border-right: 1px solid #2b2b2b;
+  }
+  .code { flex: 1; min-width: 0; white-space: pre; overflow: hidden; padding-left: 8px; }
+  .ctx { background: #1e1e1e; }
+  .del { background: #3b1e1e; }
+  .add { background: #1e3a23; }
+  .empty { background: #252526; }
+  .ln.empty { color: transparent; }
+  #sync { position: absolute; top: 0; left: 0; right: 0; pointer-events: none; z-index: 4; }
+  .sync-actions {
+    position: absolute; left: 50%; transform: translateX(-50%); width: 30px;
+    display: flex; align-items: center; justify-content: center; gap: 1px;
+  }
+  .sync-btn {
+    pointer-events: auto; width: 14px; height: 14px; padding: 0; border: 0;
+    border-radius: 2px; background: #3a3d41; color: #d0d0d0;
+    font-size: 10px; line-height: 14px; text-align: center; cursor: pointer;
+    font-family: monospace;
+  }
+  .sync-btn:hover { background: #094771; color: #ffffff; }
+  .sync-btn:active { background: #0e639c; }
+  .cm-keyword { color: #569cd6; }
+  .cm-atom { color: #569cd6; }
+  .cm-number { color: #b5cea8; }
+  .cm-def { color: #dcdcaa; }
+  .cm-variable { color: #9cdcfe; }
+  .cm-variable-2 { color: #9cdcfe; }
+  .cm-property { color: #9cdcfe; }
+  .cm-operator { color: #d4d4d4; }
+  .cm-comment { color: #6a9955; }
+  .cm-string { color: #ce9178; }
+  .cm-string-2 { color: #ce9178; }
+  .cm-meta { color: #c586c0; }
+  .cm-builtin { color: #4ec9b0; }
+  .cm-tag { color: #569cd6; }
+  .cm-attribute { color: #9cdcfe; }
+  .cm-header { color: #569cd6; }
+  .cm-link { color: #4ea1e0; }
+  #empty-msg {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #858585; font-size: 12px;
+  }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: #424242; }
+  ::-webkit-scrollbar-track { background: #1e1e1e; }
+</style>
+</head>
+<body>
+<div id="root">
+  <div class="headers">
+    <div class="phead left"><span class="plabel" id="left-label"></span><span class="ppath" id="left-path"></span></div>
+    <div class="pgap"></div>
+    <div class="phead right"><span class="plabel" id="right-label"></span><span class="ppath" id="right-path"></span></div>
+  </div>
+  <div id="scroll">
+    <div id="content">
+      <div id="rows"></div>
+      <div id="sync"></div>
+    </div>
+    <div id="empty-msg">Loading diff...</div>
+  </div>
+</div>
+<script src="lib/codemirror.js"></script>
+<script src="mode/clike/clike.js"></script>
+<script src="mode/javascript/javascript.js"></script>
+<script src="mode/python/python.js"></script>
+<script src="mode/tcl/tcl.js"></script>
+<script src="mode/verilog/verilog.js"></script>
+<script src="mode/shell/shell.js"></script>
+<script src="mode/yaml/yaml.js"></script>
+<script src="mode/xml/xml.js"></script>
+<script src="mode/markdown/markdown.js"></script>
+<script>
+  var ROW_H = 19;
+  var leftLines = [];
+  var rightLines = [];
+  var leftTrailing = false;
+  var rightTrailing = false;
+  var leftText = '';
+  var rightText = '';
+  var mode = 'text/plain';
+  var blocks = [];
+  var rows = [];
+  var bridge = function () { return (window.orfsDiff && window.orfsDiff) ? window.orfsDiff : null; };
+
+  function esc(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function parseText(text) {
+    var t = text || '';
+    var trailing = t.length > 0 && t.charAt(t.length - 1) === '\n';
+    if (trailing) t = t.substring(0, t.length - 1);
+    return { lines: t.length === 0 ? [] : t.split('\n'), trailing: trailing };
+  }
+
+  function joinText(lines, trailing) {
+    if (lines.length === 0) return '';
+    return lines.join('\n') + (trailing ? '\n' : '');
+  }
+
+  function highlight(line) {
+    var out = '';
+    if (window.CodeMirror && CodeMirror.runMode) {
+      try {
+        CodeMirror.runMode(line, mode, function (text, style) {
+          if (style) out += '<span class="cm-' + style + '">' + esc(text) + '</span>';
+          else out += esc(text);
+        });
+        return out;
+      } catch (e) {
+        out = '';
+      }
+    }
+    return esc(line);
+  }
+
+  // Myers line diff: returns a sequence of '=', '-', '+' operations.
+  function myersDiff(a, b) {
+    var n = a.length, m = b.length;
+    var max = n + m;
+    var trace = [];
+    var v = new Map();
+    v.set(1, 0);
+    for (var d = 0; d <= max; d++) {
+      trace.push(new Map(v));
+      for (var k = -d; k <= d; k += 2) {
+        var kl = v.has(k - 1) ? v.get(k - 1) : -Infinity;
+        var kr = v.has(k + 1) ? v.get(k + 1) : -Infinity;
+        var x;
+        if (k === -d || (k !== d && kl < kr)) x = kr;
+        else x = kl + 1;
+        var y = x - k;
+        while (x < n && y < m && a[x] === b[y]) { x++; y++; }
+        v.set(k, x);
+        if (x >= n && y >= m) {
+          return backtrack(trace, a, b);
+        }
+      }
+    }
+    return [];
+  }
+
+  function backtrack(trace, a, b) {
+    var x = a.length, y = b.length;
+    var ops = [];
+    for (var d = trace.length - 1; d >= 0 && (x > 0 || y > 0); d--) {
+      var v = trace[d];
+      var k = x - y;
+      var kl = v.has(k - 1) ? v.get(k - 1) : -Infinity;
+      var kr = v.has(k + 1) ? v.get(k + 1) : -Infinity;
+      var prevK;
+      if (k === -d || (k !== d && kl < kr)) prevK = k + 1;
+      else prevK = k - 1;
+      var prevX = v.has(prevK) ? v.get(prevK) : 0;
+      var prevY = prevX - prevK;
+      while (x > prevX && y > prevY) {
+        ops.push({ t: '=', li: x - 1, ri: y - 1 });
+        x--; y--;
+      }
+      if (d > 0) {
+        if (x === prevX) {
+          ops.push({ t: '+', ri: prevY });
+          y = prevY;
+        } else {
+          ops.push({ t: '-', li: prevX });
+          x = prevX;
+        }
+      }
+    }
+    ops.reverse();
+    return ops;
+  }
+
+  function compute() {
+    var ops = myersDiff(leftLines, rightLines);
+    blocks = [];
+    rows = [];
+    var li = 0, ri = 0, rowIndex = 0, i = 0;
+    while (i < ops.length) {
+      var op = ops[i];
+      if (op.t === '=') {
+        rows.push({ l: li, r: ri, kind: 'eq', block: null });
+        li++; ri++; rowIndex++; i++;
+        continue;
+      }
+      var li0 = li, ri0 = ri;
+      var lc = 0, rc = 0;
+      while (i < ops.length && ops[i].t !== '=') {
+        if (ops[i].t === '-') { li++; lc++; }
+        else { ri++; rc++; }
+        i++;
+      }
+      var count = Math.max(lc, rc);
+      var kind = lc > 0 && rc > 0 ? 'change' : (lc > 0 ? 'del' : 'ins');
+      var block = {
+        leftStart: li0, leftCount: lc, rightStart: ri0, rightCount: rc,
+        startRow: rowIndex, totalRows: count, type: kind
+      };
+      for (var t = 0; t < count; t++) {
+        rows.push({
+          l: t < lc ? li0 + t : -1,
+          r: t < rc ? ri0 + t : -1,
+          kind: kind,
+          block: block
+        });
+      }
+      rowIndex += count;
+      blocks.push(block);
+    }
+  }
+
+  function cellHtml(lineIndex, cls, lineNo) {
+    if (lineIndex < 0) {
+      return '<span class="ln"></span><span class="code"></span>';
+    }
+    return '<span class="ln">' + (lineNo >= 0 ? lineNo : '') + '</span>'
+      + '<span class="code">' + highlight(lineIndex >= 0 ? (cls === 'left' ? leftLines[lineIndex] : rightLines[lineIndex]) : '') + '</span>';
+  }
+
+  function render() {
+    compute();
+    var linesHtml = [];
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var leftCls = row.l < 0 ? 'empty' : (row.kind === 'eq' ? 'ctx' : 'del');
+      var rightCls = row.r < 0 ? 'empty' : (row.kind === 'eq' ? 'ctx' : 'add');
+      var leftInner = row.l < 0
+        ? '<span class="ln"></span><span class="code"></span>'
+        : '<span class="ln">' + (row.l + 1) + '</span><span class="code">' + highlight(leftLines[row.l]) + '</span>';
+      var rightInner = row.r < 0
+        ? '<span class="ln"></span><span class="code"></span>'
+        : '<span class="ln">' + (row.r + 1) + '</span><span class="code">' + highlight(rightLines[row.r]) + '</span>';
+      linesHtml.push('<div class="drow" style="height:' + ROW_H + 'px">'
+        + '<div class="dcell ' + leftCls + '">' + leftInner + '</div>'
+        + '<div class="dmid"></div>'
+        + '<div class="dcell ' + rightCls + '">' + rightInner + '</div>'
+        + '</div>');
+    }
+    document.getElementById('rows').innerHTML = linesHtml.join('');
+    var content = document.getElementById('content');
+    content.style.height = Math.max(1, rows.length * ROW_H) + 'px';
+
+    var sync = document.getElementById('sync');
+    sync.innerHTML = '';
+    for (var bi = 0; bi < blocks.length; bi++) {
+      var b = blocks[bi];
+      var actions = document.createElement('div');
+      actions.className = 'sync-actions';
+      actions.style.top = (b.startRow * ROW_H) + 'px';
+      actions.style.height = (Math.max(1, b.totalRows) * ROW_H) + 'px';
+      if (b.leftCount > 0) {
+        actions.appendChild(makeSyncButton(bi, 'l2r', '\u2192', 'Apply this change to the right side'));
+      }
+      if (b.rightCount > 0) {
+        actions.appendChild(makeSyncButton(bi, 'r2l', '\u2190', 'Apply this change to the left side'));
+      }
+      sync.appendChild(actions);
+    }
+    var empty = document.getElementById('empty-msg');
+    if (rows.length === 0) {
+      empty.style.display = 'flex';
+      empty.textContent = 'No changes';
+    } else {
+      empty.style.display = 'none';
+    }
+  }
+
+  function makeSyncButton(blockIndex, dir, label, title) {
+    var btn = document.createElement('button');
+    btn.className = 'sync-btn';
+    btn.textContent = label;
+    btn.title = title;
+    btn.setAttribute('data-block', String(blockIndex));
+    btn.setAttribute('data-dir', dir);
+    btn.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      applyBlock(blockIndex, dir);
+    });
+    return btn;
+  }
+
+  function applyBlock(index, dir) {
+    var b = blocks[index];
+    if (!b) return;
+    if (dir === 'l2r') {
+      var repl = leftLines.slice(b.leftStart, b.leftStart + b.leftCount);
+      rightLines.splice(b.rightStart, b.rightCount, ...repl);
+      rightText = joinText(rightLines, rightTrailing);
+      var br = bridge();
+      if (br && br.onSync) br.onSync(rightText, true);
+    } else {
+      var repl2 = rightLines.slice(b.rightStart, b.rightStart + b.rightCount);
+      leftLines.splice(b.leftStart, b.leftCount, ...repl2);
+      leftText = joinText(leftLines, leftTrailing);
+      var br2 = bridge();
+      if (br2 && br2.onSync) br2.onSync(joinText(rightLines, rightTrailing), false);
+    }
+    render();
+  }
+
+  window.setDiff = function (left, right, fileMode, leftLabel, rightLabel, path) {
+    var lp = parseText(left || '');
+    var rp = parseText(right || '');
+    leftLines = lp.lines;
+    leftTrailing = lp.trailing;
+    rightLines = rp.lines;
+    rightTrailing = rp.trailing;
+    leftText = left || '';
+    rightText = right || '';
+    mode = fileMode || 'text/plain';
+    document.getElementById('left-label').textContent = leftLabel || 'Original';
+    document.getElementById('right-label').textContent = rightLabel || 'Modified';
+    document.getElementById('left-path').textContent = path || '';
+    document.getElementById('right-path').textContent = path || '';
+    document.getElementById('empty-msg').style.display = 'none';
+    render();
+    document.getElementById('scroll').scrollTop = 0;
+    var br = bridge();
+    if (br && br.onReady) br.onReady();
+  };
+
+  window.orfsDiffCount = function () { return blocks.length; };
+</script>
+</body>
+</html>
