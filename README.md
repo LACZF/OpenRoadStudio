@@ -47,6 +47,11 @@ A VNC client can only send pointer input, so pinch is a viewer-only feature.
 
 ## Build
 
+Run these targets from the OpenRoadStudio repository root.  The
+OpenROAD-flow-scripts upstream repository is checked out as the
+`third_party/OpenROAD-flow-scripts` submodule; the local patches under
+`patches/` are applied automatically by the Makefile before building.
+
 ```sh
 make ohos-qpa        # build + install libqohos.so into QT5_PREFIX
 make ohos-viewer     # build the hap (needs devecocli on PATH)

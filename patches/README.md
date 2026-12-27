@@ -6,7 +6,7 @@ local commits in those repositories:
 
 | Patch | Repository | Base commit |
 | --- | --- | --- |
-| `openroad-flow-scripts.patch` | OpenROAD-flow-scripts root | `5d5989f675a395269150ddaa589afc99b3d52696` |
+| `openroad-flow-scripts.patch` | `third_party/OpenROAD-flow-scripts` | `5d5989f675a395269150ddaa589afc99b3d52696` |
 | `openroad.patch` | `tools/OpenROAD` | `93e80ffb10e39dc3ab0a8aca889c84f5a0ba8e3b` |
 | `yosys.patch` | `tools/yosys` | `a5af9d690a43744bf6b2cc3dea2717c16b54621c` |
 
@@ -16,7 +16,7 @@ Keep the sub-repositories on clean upstream commits first (`git reset --hard`
 / `git submodule update --init --recursive`), then run:
 
 ```sh
-# From OpenRoadStudio/ohos (ORFS_ROOT can override the sibling checkout)
+# From the OpenRoadStudio repository root
 ./patches/apply_patches.sh
 ```
 

@@ -3,7 +3,7 @@ set -u
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 OHOS_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
-ORFS_ROOT=${ORFS_ROOT:-$(cd "$OHOS_DIR/.." && pwd)}
+ORFS_ROOT=${ORFS_ROOT:-$OHOS_DIR/third_party/OpenROAD-flow-scripts}
 
 apply_one() {
   name="$1"
