@@ -37,6 +37,9 @@ function kindGlyph(kind: string, title: string, path: string): string {
   if (kind === TabKind.HELP) {
     return '?';
   }
+  if (kind === TabKind.SCHEMATIC) {
+    return 'SVG';
+  }
   const ext: string = fileExt(path, title);
   switch (ext) {
     case 'ets': return 'ETS';
@@ -85,6 +88,9 @@ function kindColor(kind: string, title: string, path: string): string {
   if (kind === TabKind.HELP) {
     return '#C586C0';
   }
+  if (kind === TabKind.SCHEMATIC) {
+    return '#E06C75';
+  }
   const ext: string = fileExt(path, title);
   switch (ext) {
     case 'ets': return '#4EC9B0';
@@ -108,7 +114,8 @@ function kindColor(kind: string, title: string, path: string): string {
 }
 
 function isBadge(kind: string): boolean {
-  return kind === TabKind.EDITOR || kind === TabKind.GIT || kind === TabKind.GUI;
+  return kind === TabKind.EDITOR || kind === TabKind.GIT || kind === TabKind.GUI
+    || kind === TabKind.SCHEMATIC;
 }
 
 // The tab strip entry.  @ObjectLink is what makes the dirty dot appear without

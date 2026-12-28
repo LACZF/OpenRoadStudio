@@ -1,6 +1,9 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { exists, listDir, localPathOf, readFile, writeFile, makeDir, joinPath, pickFolder } from './LocalFs';
-import { orfsExampleRoot, orfsPdkRoot, orfsRuntimeRoot, filesRoot, orfsVersion } from './OrfsAssets';
+import {
+  orfsExampleRoot, orfsPdkRoot, orfsRuntimeRoot, filesRoot, orfsVersion,
+  ensureExampleMakefile
+} from './OrfsAssets';
 import { execShell, quoteArg } from './ShellExec';
 
 const TAG: string = 'ORStudio';
@@ -290,14 +293,18 @@ export function loadCurrentProject(): ProjectInfo | undefined {
   if (path.length === 0 || !exists(joinPath(path, META))) {
     return undefined;
   }
-  return readMeta(path);
+  return loadProjectAt(path);
 }
 
 export function loadProjectAt(root: string): ProjectInfo | undefined {
   if (root.length === 0 || !exists(joinPath(root, META))) {
     return undefined;
   }
-  return readMeta(root);
+  const p: ProjectInfo = readMeta(root);
+  if (p.createdFrom.indexOf('template:') === 0) {
+    ensureExampleMakefile(root);
+  }
+  return p;
 }
 
 export const EXAMPLE_GCD: string = 'sky130hd-gcd';
@@ -314,7 +321,10 @@ export async function openExampleProject(exampleId: string = EXAMPLE_GCD):
   if (!exists(joinPath(dir, META))) {
     return undefined;
   }
-  const p: ProjectInfo = readMeta(dir);
+  const p: ProjectInfo | undefined = loadProjectAt(dir);
+  if (p === undefined) {
+    return undefined;
+  }
   saveCurrentProject(dir);
   return p;
 }

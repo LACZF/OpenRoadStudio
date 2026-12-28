@@ -12,7 +12,10 @@ import {
 import { SessionManager } from '../model/SessionManager';
 import { TabItem, TabKind } from '../model/TabItem';
 import { ShortcutStore } from '../common/Shortcuts';
-import { QuickFile, listAllFiles, rankFiles } from '../common/LocalSearch';
+import {
+  QuickItem, QuickSymbol, buildSymbolIndex, fuzzyMatchScore, listAllFiles,
+  rankQuickFiles, searchSymbols
+} from '../common/LocalSearch';
 import { CodeEditorPane } from '../view/CodeEditorPane';
 import { TerminalPane } from '../view/TerminalPane';
 import { SettingsPane } from '../view/SettingsPane';
@@ -27,6 +30,7 @@ import { ViewerPane } from '../view/ViewerPane';
 import { FlowPane } from '../view/FlowPane';
 import { HelpDocPane } from '../view/HelpDocPane';
 import { OutputPane } from '../view/OutputPane';
+import { SchematicPane } from '../view/SchematicPane';
 import { ensureAll, ensureHelp, orfsHelpRoot } from '../common/OrfsAssets';
 import {
   ProjectInfo, loadCurrentProject, loadProjectAt, bindExternalPdk, importExternalPdk, addExternalRtl,
@@ -53,6 +57,14 @@ const C_MUTED: string = '#858585';
 const C_ACCENT: string = '#0097FB';
 const C_ICON: string = '#858585';
 const C_ICON_ON: string = '#FFFFFF';
+
+class PaletteCommand {
+  id: string = '';
+  label: string = '';
+  hint: string = '';
+  keywords: string = '';
+  action: () => void = () => {};
+}
 
 function timeText(ms: number): string {
   if (ms <= 0) {
@@ -182,10 +194,13 @@ struct Index {
   @StorageLink('editorCursorCol') cursorCol: number = 1;
   @State quickOpen: boolean = false;
   @State quickQuery: string = '';
-  @State quickResults: QuickFile[] = [];
+  @State quickResults: QuickItem[] = [];
   @State quickIndex: number = 0;
   private quickAllFiles: string[] = [];
   private quickCacheRoot: string = '';
+  private quickSymbols: QuickSymbol[] = [];
+  private quickSymbolRoot: string = '';
+  private quickSymbolsLoaded: boolean = false;
   @State promptOpen: boolean = false;
   @State promptTitle: string = '';
   @State promptValue: string = '';
@@ -606,6 +621,60 @@ struct Index {
   private openPicked(uri: string): void {
     persistUri(uri).then(() => {}).catch(() => {});
     this.openFile(uri);
+  }
+
+  private openSchematic(): void {
+    let p: ProjectInfo | undefined = loadCurrentProject();
+    if (p === undefined && this.rootPath.length > 0 && this.usablePath(this.rootPath)) {
+      p = loadProjectAt(this.rootPath);
+    }
+    let root: string = '';
+    let design: string = '';
+    if (p !== undefined) {
+      root = p.root;
+      design = p.designName;
+    } else if (this.rootPath.length > 0 && this.rootPath.indexOf('://') < 0) {
+      root = this.rootPath;
+      const slash: number = root.lastIndexOf('/');
+      design = slash >= 0 ? root.substring(slash + 1) : root;
+    }
+    if (root.length === 0) {
+      this.showNotice('Circuit Diagram', 'Open an RTL project or example first.');
+      return;
+    }
+    const title: string = design.length > 0 ? 'Schematic · ' + design : 'Schematic';
+    this.mgr.openSchematic(root, title);
+    this.sync();
+  }
+
+  private openSchematicFor(moduleName: string, filePath: string): void {
+    let p: ProjectInfo | undefined = loadCurrentProject();
+    if (p === undefined && this.rootPath.length > 0 && this.usablePath(this.rootPath)) {
+      p = loadProjectAt(this.rootPath);
+    }
+    let root: string = '';
+    let design: string = moduleName;
+    if (p !== undefined) {
+      root = p.root;
+      if (design.length === 0) {
+        design = p.designName;
+      }
+    } else if (filePath.length > 0) {
+      const slash: number = filePath.lastIndexOf('/');
+      root = slash > 0 ? filePath.substring(0, slash) : this.rootPath;
+      if (root.indexOf('/rtl') > 0 && root.endsWith('/rtl')) {
+        root = root.substring(0, root.length - 4);
+      }
+    } else if (this.rootPath.length > 0) {
+      root = this.rootPath;
+    }
+    if (root.length === 0) {
+      this.showNotice('Circuit Diagram', 'Open a Verilog file or project first.');
+      return;
+    }
+    const title: string = design.length > 0 ? 'Schematic · ' + design : 'Schematic';
+    this.mgr.openSchematic(root, title, moduleName, filePath);
+    this.sync();
   }
 
   private openHelpDoc(title: string, rel: string): void {
@@ -1062,17 +1131,17 @@ struct Index {
       this.consoleOpen = false;
       return;
     }
+    if (this.consoles.length === 0) {
+      this.newTerminal();
+      return;
+    }
     if (this.consoleId === OUTPUT_TAB_ID
         || (this.consoleId.length > 0 && this.mgr.byId(this.consoleId) !== undefined)) {
       this.consoleOpen = true;
       return;
     }
-    if (this.consoles.length > 0) {
-      this.consoleId = this.consoles[this.consoles.length - 1].id;
-      this.consoleOpen = true;
-      return;
-    }
-    this.newTerminal();
+    this.consoleId = this.consoles[this.consoles.length - 1].id;
+    this.consoleOpen = true;
   }
 
   private minimizeWindow(): void {
@@ -1219,14 +1288,60 @@ struct Index {
 
   private runShortcut(e: KeyEvent, ctrl: boolean, shift: boolean, alt: boolean): boolean {
     const store: ShortcutStore = ShortcutStore.instance();
-    if (store.matches(e, 'quickOpen', ctrl, shift, alt)) {
-      this.toggleQuickOpen();
+    if (store.matches(e, 'commandPalette', ctrl, shift, alt)) {
+      this.openQuickOpen('>');
+    } else if (store.matches(e, 'symbolSearch', ctrl, shift, alt)) {
+      this.openQuickOpen('#');
+    } else if (store.matches(e, 'quickOpen', ctrl, shift, alt)) {
+      this.openQuickOpen('');
+    } else if (store.matches(e, 'newFile', ctrl, shift, alt)) {
+      this.openPrompt('New File', '', 'newfile');
     } else if (store.matches(e, 'newTerminal', ctrl, shift, alt)) {
       this.newTerminal();
     } else if (store.matches(e, 'closeTab', ctrl, shift, alt)) {
       this.closeTab(this.editorId);
+    } else if (store.matches(e, 'closeFolder', ctrl, shift, alt)) {
+      this.closeFolder();
     } else if (store.matches(e, 'save', ctrl, shift, alt)) {
       this.saveCurrent();
+    } else if (store.matches(e, 'saveAs', ctrl, shift, alt)) {
+      this.saveAsPrompt();
+    } else if (store.matches(e, 'saveAll', ctrl, shift, alt)) {
+      this.saveAll();
+    } else if (store.matches(e, 'revertFile', ctrl, shift, alt)) {
+      this.revertFile();
+    } else if (store.matches(e, 'openShortcuts', ctrl, shift, alt)) {
+      this.openShortcuts();
+    } else if (store.matches(e, 'goBack', ctrl, shift, alt)) {
+      this.editorCommand('goBack');
+    } else if (store.matches(e, 'goForward', ctrl, shift, alt)) {
+      this.editorCommand('goForward');
+    } else if (store.matches(e, 'uppercase', ctrl, shift, alt)) {
+      this.editorCommand('uppercase');
+    } else if (store.matches(e, 'lowercase', ctrl, shift, alt)) {
+      this.editorCommand('lowercase');
+    } else if (store.matches(e, 'titleCase', ctrl, shift, alt)) {
+      this.editorCommand('titleCase');
+    } else if (store.matches(e, 'duplicateLine', ctrl, shift, alt)) {
+      this.editorCommand('duplicateLine');
+    } else if (store.matches(e, 'deleteLine', ctrl, shift, alt)) {
+      this.editorCommand('deleteLine');
+    } else if (store.matches(e, 'moveLineUp', ctrl, shift, alt)) {
+      this.editorCommand('moveLineUp');
+    } else if (store.matches(e, 'moveLineDown', ctrl, shift, alt)) {
+      this.editorCommand('moveLineDown');
+    } else if (store.matches(e, 'toggleComment', ctrl, shift, alt)) {
+      this.editorCommand('toggleComment');
+    } else if (store.matches(e, 'find', ctrl, shift, alt)) {
+      this.openSearch('query');
+    } else if (store.matches(e, 'replace', ctrl, shift, alt)) {
+      this.openSearch('replace');
+    } else if (store.matches(e, 'goToLine', ctrl, shift, alt)) {
+      this.openPrompt('Go to Line', '', 'goto');
+    } else if (store.matches(e, 'nextEditor', ctrl, shift, alt)) {
+      this.cycleEditor(1);
+    } else if (store.matches(e, 'prevEditor', ctrl, shift, alt)) {
+      this.cycleEditor(-1);
     } else if (store.matches(e, 'openFile', ctrl, shift, alt)) {
       this.pickFile();
     } else if (store.matches(e, 'openFolder', ctrl, shift, alt)) {
@@ -1263,18 +1378,87 @@ struct Index {
       this.termMenuOpen = false;
       return;
     }
-    if (store.match(e, 'quickOpen')) {
+    if (store.match(e, 'commandPalette')) {
       e.stopPropagation();
-      this.toggleQuickOpen();
+      this.openQuickOpen('>');
+    } else if (store.match(e, 'symbolSearch')) {
+      e.stopPropagation();
+      this.openQuickOpen('#');
+    } else if (store.match(e, 'quickOpen')) {
+      e.stopPropagation();
+      this.openQuickOpen('');
+    } else if (store.match(e, 'newFile')) {
+      e.stopPropagation();
+      this.openPrompt('New File', '', 'newfile');
     } else if (store.match(e, 'newTerminal')) {
       e.stopPropagation();
       this.newTerminal();
     } else if (store.match(e, 'closeTab')) {
       e.stopPropagation();
       this.closeTab(this.editorId);
+    } else if (store.match(e, 'closeFolder')) {
+      e.stopPropagation();
+      this.closeFolder();
     } else if (store.match(e, 'save')) {
       e.stopPropagation();
       this.saveCurrent();
+    } else if (store.match(e, 'saveAs')) {
+      e.stopPropagation();
+      this.saveAsPrompt();
+    } else if (store.match(e, 'saveAll')) {
+      e.stopPropagation();
+      this.saveAll();
+    } else if (store.match(e, 'revertFile')) {
+      e.stopPropagation();
+      this.revertFile();
+    } else if (store.match(e, 'openShortcuts')) {
+      e.stopPropagation();
+      this.openShortcuts();
+    } else if (store.match(e, 'goBack')) {
+      e.stopPropagation();
+      this.editorCommand('goBack');
+    } else if (store.match(e, 'goForward')) {
+      e.stopPropagation();
+      this.editorCommand('goForward');
+    } else if (store.match(e, 'uppercase')) {
+      e.stopPropagation();
+      this.editorCommand('uppercase');
+    } else if (store.match(e, 'lowercase')) {
+      e.stopPropagation();
+      this.editorCommand('lowercase');
+    } else if (store.match(e, 'titleCase')) {
+      e.stopPropagation();
+      this.editorCommand('titleCase');
+    } else if (store.match(e, 'duplicateLine')) {
+      e.stopPropagation();
+      this.editorCommand('duplicateLine');
+    } else if (store.match(e, 'deleteLine')) {
+      e.stopPropagation();
+      this.editorCommand('deleteLine');
+    } else if (store.match(e, 'moveLineUp')) {
+      e.stopPropagation();
+      this.editorCommand('moveLineUp');
+    } else if (store.match(e, 'moveLineDown')) {
+      e.stopPropagation();
+      this.editorCommand('moveLineDown');
+    } else if (store.match(e, 'toggleComment')) {
+      e.stopPropagation();
+      this.editorCommand('toggleComment');
+    } else if (store.match(e, 'find')) {
+      e.stopPropagation();
+      this.openSearch('query');
+    } else if (store.match(e, 'replace')) {
+      e.stopPropagation();
+      this.openSearch('replace');
+    } else if (store.match(e, 'goToLine')) {
+      e.stopPropagation();
+      this.openPrompt('Go to Line', '', 'goto');
+    } else if (store.match(e, 'nextEditor')) {
+      e.stopPropagation();
+      this.cycleEditor(1);
+    } else if (store.match(e, 'prevEditor')) {
+      e.stopPropagation();
+      this.cycleEditor(-1);
     } else if (store.match(e, 'openFile')) {
       e.stopPropagation();
       this.pickFile();
@@ -1535,6 +1719,9 @@ struct Index {
     if (t.kind === TabKind.GUI) {
       return ['GUI', '127.0.0.1:' + t.port.toString()];
     }
+    if (t.kind === TabKind.SCHEMATIC) {
+      return ['Schematic', t.title];
+    }
     let p: string = t.path;
     const scheme: number = p.indexOf('://');
     if (scheme >= 0) {
@@ -1775,7 +1962,9 @@ struct Index {
       this.MenuRow('view:terminal', 'Toggle terminal', () => { this.toggleConsole(); });
       }
       else if (this.menuName === 'go') {
-      this.MenuRow4('go:quick', 'Go to File...', 'Ctrl+T', () => { this.openQuickOpen(); });
+      this.MenuRow4('go:quick', 'Go to File...', 'Ctrl+P', () => { this.openQuickOpen(''); });
+      this.MenuRow4('go:symbol', 'Go to Symbol in Workspace...', 'Ctrl+T', () => { this.openQuickOpen('#'); });
+      this.MenuRow4('go:palette', 'Command Palette...', 'Ctrl+Shift+P', () => { this.openQuickOpen('>'); });
       this.MenuRow('go:openfile', 'Open file...', () => { this.pickFile(); });
       this.MenuRow('go:openfolder', 'Open folder...', () => { this.pickFolder(); });
       this.MenuRow('go:search', 'Search', () => { this.openSearch('query'); });
@@ -1787,6 +1976,8 @@ struct Index {
       this.MenuRow('term:close', 'Close terminal', () => { this.closeActiveTerminal(); });
       }
       else if (this.menuName === 'flow') {
+      this.MenuRow('flow:schematic', 'Circuit Diagram (SVG)...', () => { this.openSchematic(); });
+      this.MenuSep();
       this.MenuRow('flow:extpdk', 'External PDK...', () => { this.flowExternalPdk(); });
       this.MenuRow('flow:imppdk', 'Import PDK...', () => { this.flowImportPdk(); });
       this.MenuSep();
@@ -2154,7 +2345,41 @@ struct Index {
       this.saveAsTo(v);
     } else if (mode === 'ssh') {
       this.launchSsh(v);
+    } else if (mode === 'goto') {
+      const line: number = Number.parseInt(v, 10);
+      if (!Number.isNaN(line) && line > 0) {
+        AppStorage.setOrCreate('editorGotoLine', line);
+        const cur: number | undefined = AppStorage.get<number>('editorGotoTick');
+        AppStorage.setOrCreate('editorGotoTick', (cur === undefined ? 0 : cur) + 1);
+      }
     }
+  }
+
+  private cycleEditor(delta: number): void {
+    const list: TabItem[] = this.editorTabs();
+    if (list.length < 2) {
+      return;
+    }
+    let idx: number = -1;
+    for (let i: number = 0; i < list.length; i++) {
+      if (list[i].id === this.editorId) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx < 0) {
+      idx = 0;
+    }
+    let next: number = idx + delta;
+    if (next < 0) {
+      next = list.length - 1;
+    }
+    if (next >= list.length) {
+      next = 0;
+    }
+    this.editorId = list[next].id;
+    this.mgr.activate(list[next].id);
+    this.sync();
   }
 
   private createNewFile(name: string): void {
@@ -2245,12 +2470,12 @@ struct Index {
     return Math.min(620, Math.max(340, Math.floor(w * 0.55)));
   }
 
-  private openQuickOpen(): void {
+  private openQuickOpen(prefix: string = ''): void {
     this.closeMenus();
-    this.quickQuery = '';
+    this.quickQuery = prefix;
     this.quickIndex = 0;
     this.quickOpen = true;
-    this.refreshQuickResults('');
+    this.refreshQuickResults(prefix);
     setTimeout(() => {
       try {
         focusControl.requestFocus('quick-input');
@@ -2266,12 +2491,196 @@ struct Index {
     this.quickIndex = 0;
   }
 
-  private toggleQuickOpen(): void {
-    if (this.quickOpen) {
-      this.closeQuickOpen();
-    } else {
-      this.openQuickOpen();
+  private quickPlaceholder(): string {
+    const q: string = this.quickQuery.trim();
+    if (q.startsWith('>')) {
+      return 'Type the name of a command to run';
     }
+    if (q.startsWith('#')) {
+      return 'Type the name of a symbol to go to';
+    }
+    return 'Search files by name (fuzzy)';
+  }
+
+  private quickEmptyText(): string {
+    const q: string = this.quickQuery.trim();
+    if (q.startsWith('>')) {
+      return 'No matching commands';
+    }
+    if (q.startsWith('#')) {
+      return 'No matching symbols';
+    }
+    return 'No matching files';
+  }
+
+  private mkCmd(id: string, label: string, hint: string, keywords: string,
+                action: () => void): PaletteCommand {
+    const c: PaletteCommand = new PaletteCommand();
+    c.id = id;
+    c.label = label;
+    c.hint = hint;
+    c.keywords = keywords;
+    c.action = action;
+    return c;
+  }
+
+  private paletteCommands(): PaletteCommand[] {
+    const store: ShortcutStore = ShortcutStore.instance();
+    const out: PaletteCommand[] = [];
+    out.push(this.mkCmd('trimLeading', 'Delete Leading Whitespace', '',
+      'trim leading whitespace 删除行首空格 去掉行首空格 删除前导空格',
+      () => { this.editorCommand('trimLeading'); }));
+    out.push(this.mkCmd('trimTrailing', 'Delete Trailing Whitespace', '',
+      'trim trailing whitespace 删除行尾空格 去掉行尾空格 删除尾随空格',
+      () => { this.editorCommand('trimTrailing'); }));
+    out.push(this.mkCmd('undo', 'Undo', '', 'undo 撤销',
+      () => { this.editorCommand('undo'); }));
+    out.push(this.mkCmd('redo', 'Redo', '', 'redo 重做',
+      () => { this.editorCommand('redo'); }));
+    out.push(this.mkCmd('cut', 'Cut', '', 'cut 剪切',
+      () => { this.editorCommand('cut'); }));
+    out.push(this.mkCmd('copy', 'Copy', '', 'copy 复制',
+      () => { this.editorCommand('copy'); }));
+    out.push(this.mkCmd('paste', 'Paste', '', 'paste 粘贴',
+      () => { this.editorCommand('paste'); }));
+    out.push(this.mkCmd('selectAll', 'Select All', '', 'select all 全选',
+      () => { this.editorCommand('selectAll'); }));
+    out.push(this.mkCmd('selectLine', 'Select Line', '', 'select line 选中行',
+      () => { this.editorCommand('selectLine'); }));
+    out.push(this.mkCmd('goBack', 'Go Back', store.comboOf('goBack'), 'go back navigate 向前 跳转',
+      () => { this.editorCommand('goBack'); }));
+    out.push(this.mkCmd('goForward', 'Go Forward', store.comboOf('goForward'), 'go forward navigate 向后 跳转',
+      () => { this.editorCommand('goForward'); }));
+    out.push(this.mkCmd('uppercase', 'Transform to Uppercase', store.comboOf('uppercase'),
+      'uppercase upper case 大写 大小写转换', () => { this.editorCommand('uppercase'); }));
+    out.push(this.mkCmd('lowercase', 'Transform to Lowercase', store.comboOf('lowercase'),
+      'lowercase lower case 小写 大小写转换', () => { this.editorCommand('lowercase'); }));
+    out.push(this.mkCmd('titleCase', 'Transform to Title Case', store.comboOf('titleCase'),
+      'title case 首字母大写 大小写转换', () => { this.editorCommand('titleCase'); }));
+    out.push(this.mkCmd('duplicateLine', 'Duplicate Line', store.comboOf('duplicateLine'),
+      'duplicate line 复制行', () => { this.editorCommand('duplicateLine'); }));
+    out.push(this.mkCmd('deleteLine', 'Delete Line', store.comboOf('deleteLine'),
+      'delete line 删除行', () => { this.editorCommand('deleteLine'); }));
+    out.push(this.mkCmd('moveLineUp', 'Move Line Up', store.comboOf('moveLineUp'),
+      'move line up 上移行', () => { this.editorCommand('moveLineUp'); }));
+    out.push(this.mkCmd('moveLineDown', 'Move Line Down', store.comboOf('moveLineDown'),
+      'move line down 下移行', () => { this.editorCommand('moveLineDown'); }));
+    out.push(this.mkCmd('toggleComment', 'Toggle Line Comment', store.comboOf('toggleComment'),
+      'toggle line comment 注释 取消注释', () => { this.editorCommand('toggleComment'); }));
+    out.push(this.mkCmd('find', 'Find', store.comboOf('find'), 'find search 查找',
+      () => { this.openSearch('query'); }));
+    out.push(this.mkCmd('replace', 'Replace', store.comboOf('replace'), 'replace 替换',
+      () => { this.openSearch('replace'); }));
+    out.push(this.mkCmd('goToLine', 'Go to Line...', store.comboOf('goToLine'), 'go to line 跳转行',
+      () => { this.openPrompt('Go to Line', '', 'goto'); }));
+    out.push(this.mkCmd('nextEditor', 'Next Editor', store.comboOf('nextEditor'), 'next editor tab 下一个编辑器',
+      () => { this.cycleEditor(1); }));
+    out.push(this.mkCmd('prevEditor', 'Previous Editor', store.comboOf('prevEditor'), 'previous editor tab 上一个编辑器',
+      () => { this.cycleEditor(-1); }));
+    out.push(this.mkCmd('save', 'Save File', store.comboOf('save'), 'save file 保存',
+      () => { this.saveCurrent(); }));
+    out.push(this.mkCmd('saveAll', 'Save All', '', 'save all 全部保存',
+      () => { this.saveAll(); }));
+    out.push(this.mkCmd('saveAs', 'Save As...', '', 'save as 另存为',
+      () => { this.saveAsPrompt(); }));
+    out.push(this.mkCmd('revert', 'Revert File', '', 'revert reload 还原 刷新',
+      () => { this.revertFile(); }));
+    out.push(this.mkCmd('newFile', 'New File...', '', 'new file create 新建文件',
+      () => { this.openPrompt('New File', '', 'newfile'); }));
+    out.push(this.mkCmd('newTextFile', 'New Text File', '', 'new text file 新建文本文件',
+      () => { this.newTextFile(); }));
+    out.push(this.mkCmd('openFile', 'Open File...', store.comboOf('openFile'), 'open file 打开文件',
+      () => { this.pickFile(); }));
+    out.push(this.mkCmd('openFolder', 'Open Folder...', store.comboOf('openFolder'),
+      'open folder 打开文件夹', () => { this.pickFolder(); }));
+    out.push(this.mkCmd('closeFolder', 'Close Folder', '', 'close folder 关闭文件夹',
+      () => { this.closeFolder(); }));
+    out.push(this.mkCmd('goFile', 'Go to File...', store.comboOf('quickOpen'),
+      'go to file quick open 转到文件 快速打开', () => { this.openQuickOpen(''); }));
+    out.push(this.mkCmd('goSymbol', 'Go to Symbol in Workspace...', store.comboOf('symbolSearch'),
+      'go to symbol workspace 转到符号 搜索符号', () => { this.openQuickOpen('#'); }));
+    out.push(this.mkCmd('commandPalette', 'Show All Commands', store.comboOf('commandPalette'),
+      'show all commands command palette 命令面板', () => { this.openQuickOpen('>'); }));
+    out.push(this.mkCmd('newTerminal', 'New Terminal', '', 'new terminal shell 新建终端',
+      () => { this.newTerminal(); }));
+    out.push(this.mkCmd('toggleTerminal', 'Toggle Terminal', store.comboOf('toggleTerminal'),
+      'toggle terminal panel 切换终端', () => { this.toggleConsole(); }));
+    out.push(this.mkCmd('toggleSidebar', 'Toggle Sidebar', store.comboOf('toggleSidebar'),
+      'toggle sidebar 切换侧边栏', () => { this.toggleSide(); }));
+    out.push(this.mkCmd('explorer', 'Show Explorer', store.comboOf('explorer'),
+      'show explorer files 资源管理器', () => { this.showExplorer(false); }));
+    out.push(this.mkCmd('search', 'Show Search', store.comboOf('search'),
+      'show search find 搜索', () => { this.openSearch('query'); }));
+    out.push(this.mkCmd('settings', 'Open Settings', store.comboOf('settings'),
+      'open settings preferences 设置', () => { this.openSettings(); }));
+    out.push(this.mkCmd('shortcuts', 'Open Keyboard Shortcuts', '',
+      'keyboard shortcuts keybindings 快捷键', () => { this.openShortcuts(); }));
+    out.push(this.mkCmd('closeEditor', 'Close Editor', store.comboOf('closeTab'),
+      'close editor tab 关闭编辑器 关闭标签', () => { this.closeTab(this.editorId); }));
+    out.push(this.mkCmd('clearHistory', 'Clear History', '', 'clear history 清空历史',
+      () => { this.clearHistory(); }));
+    out.push(this.mkCmd('schematic', 'Show Circuit Diagram (SVG)', '',
+      'circuit schematic diagram netlist rtl svg module hierarchy 电路图 原理图 网表 模块',
+      () => { this.openSchematic(); }));
+    return out;
+  }
+
+  private rankPaletteCommands(query: string): QuickItem[] {
+    const q: string = query.trim();
+    const lowQ: string = q.toLowerCase();
+    const cmds: PaletteCommand[] = this.paletteCommands();
+    const scored: QuickItem[] = [];
+    for (const c of cmds) {
+      let score: number = 0;
+      if (q.length > 0) {
+        score = fuzzyMatchScore(c.label, q);
+        if (score < 0) {
+          score = fuzzyMatchScore(c.keywords, q);
+        }
+        if (score < 0 && c.label.toLowerCase().indexOf(lowQ) >= 0) {
+          score = 1;
+        }
+        if (score < 0) {
+          continue;
+        }
+      }
+      const it: QuickItem = new QuickItem();
+      it.kind = 'command';
+      it.title = c.label;
+      it.subtitle = '';
+      it.detail = c.hint;
+      it.command = c.id;
+      it.score = score;
+      scored.push(it);
+    }
+    scored.sort((a: QuickItem, b: QuickItem): number => {
+      if (b.score !== a.score) {
+        return b.score - a.score;
+      }
+      if (a.title < b.title) {
+        return -1;
+      }
+      return a.title > b.title ? 1 : 0;
+    });
+    return scored.slice(0, 200);
+  }
+
+  private runPaletteCommand(id: string): void {
+    for (const c of this.paletteCommands()) {
+      if (c.id === id) {
+        c.action();
+        return;
+      }
+    }
+  }
+
+  private ensureQuickSymbols(root: string): void {
+    if (this.quickSymbolsLoaded && this.quickSymbolRoot === root) {
+      return;
+    }
+    this.quickSymbols = buildSymbolIndex(this.quickAllFiles, root, 6000);
+    this.quickSymbolRoot = root;
+    this.quickSymbolsLoaded = true;
   }
 
   private refreshQuickResults(query: string): void {
@@ -2280,8 +2689,19 @@ struct Index {
     if (root !== this.quickCacheRoot) {
       this.quickAllFiles = listAllFiles(root, 5000);
       this.quickCacheRoot = root;
+      this.quickSymbols = [];
+      this.quickSymbolRoot = '';
+      this.quickSymbolsLoaded = false;
     }
-    this.quickResults = rankFiles(this.quickAllFiles, root, query.trim(), 200);
+    const q: string = query.trim();
+    if (q.startsWith('>')) {
+      this.quickResults = this.rankPaletteCommands(q.substring(1).trim());
+    } else if (q.startsWith('#')) {
+      this.ensureQuickSymbols(root);
+      this.quickResults = searchSymbols(this.quickSymbols, q.substring(1).trim(), 200);
+    } else {
+      this.quickResults = rankQuickFiles(this.quickAllFiles, root, q, 200);
+    }
     this.quickIndex = 0;
   }
 
@@ -2303,9 +2723,15 @@ struct Index {
     if (index < 0 || index >= this.quickResults.length) {
       return;
     }
-    const path: string = this.quickResults[index].path;
+    const item: QuickItem = this.quickResults[index];
     this.closeQuickOpen();
-    this.openFile(path);
+    if (item.kind === 'command') {
+      this.runPaletteCommand(item.command);
+    } else if (item.kind === 'symbol') {
+      this.openFileAtLine(item.path, item.line);
+    } else {
+      this.openFile(item.path);
+    }
   }
 
   private openFileAtLine(path: string, line: number): void {
@@ -2692,6 +3118,9 @@ struct Index {
           onShowOutput: () => {
             this.consoleId = OUTPUT_TAB_ID;
             this.consoleOpen = true;
+          },
+          onOpenSchematic: () => {
+            this.openSchematic();
           }
         })
       }
@@ -2765,7 +3194,11 @@ struct Index {
       } else if (this.editorKind() === TabKind.GUI) {
         ViewerPane({ port: this.editorTab()!.port })
       } else if (this.editorKind() === TabKind.SHORTCUTS) {
-        ShortcutsPane()
+        ShortcutsPane({
+          onOpenFile: (path: string) => {
+            this.openFile(path);
+          }
+        })
       } else if (this.editorKind() === TabKind.SETTINGS) {
         SettingsPane({
           rootPath: this.rootPath,
@@ -2790,12 +3223,18 @@ struct Index {
           },
           onOpenShortcuts: () => {
             this.openShortcuts();
+          },
+          onOpenFile: (path: string) => {
+            this.openFile(path);
           }
         })
       } else if (this.editorKind() === TabKind.EDITOR) {
         CodeEditorPane({
           tabId: this.editorId,
-          path: this.editorTab()!.path
+          path: this.editorTab()!.path,
+          onOpenSchematic: (moduleName: string, filePath: string) => {
+            this.openSchematicFor(moduleName, filePath);
+          }
         })
       } else if (this.editorKind() === TabKind.GIT) {
         GitPane({
@@ -2819,6 +3258,13 @@ struct Index {
         HelpDocPane({
           path: this.editorTab()!.path,
           title: this.editorTab()!.title
+        })
+      } else if (this.editorKind() === TabKind.SCHEMATIC) {
+        SchematicPane({
+          root: this.editorTab()!.path,
+          title: this.editorTab()!.title,
+          targetModule: this.editorTab()!.moduleName,
+          sourceFile: this.editorTab()!.file
         })
       } else {
         this.EmptyView()
@@ -3264,7 +3710,7 @@ struct Index {
           })
         Row() {
         Column() {
-          TextInput({ text: this.quickQuery, placeholder: 'Search files by name (fuzzy)' }).fontFamily(this.uiFontFamily)
+          TextInput({ text: this.quickQuery, placeholder: this.quickPlaceholder() }).fontFamily(this.uiFontFamily)
             .id('quick-input')
             .fontSize(13)
             .fontColor('#E8E8E8')
@@ -3299,27 +3745,34 @@ struct Index {
             .strokeWidth(1)
             .color('#3F3F46')
           if (this.quickResults.length === 0) {
-            Text('No matching files').fontFamily(this.uiFontFamily)
+            Text(this.quickEmptyText()).fontFamily(this.uiFontFamily)
               .fontSize(12)
               .fontColor('#8A8A8A')
               .width('100%')
               .padding({ left: 14, top: 12, bottom: 12 })
           } else {
             List() {
-              ForEach(this.quickResults, (q: QuickFile, index: number) => {
+              ForEach(this.quickResults, (q: QuickItem, index: number) => {
                 ListItem() {
                   Row() {
-                    Text(q.name).fontFamily(this.uiFontFamily)
+                    Text(q.title).fontFamily(this.uiFontFamily)
                       .fontSize(12)
                       .fontColor(index === this.quickIndex ? '#FFFFFF' : '#D0D0D0')
                       .maxLines(1)
-                    Text(q.dir).fontFamily(this.uiFontFamily)
+                    Text(q.subtitle).fontFamily(this.uiFontFamily)
                       .fontSize(11)
                       .fontColor(index === this.quickIndex ? '#D8E4EE' : '#808080')
                       .layoutWeight(1)
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                       .margin({ left: 10 })
+                    if (q.detail.length > 0) {
+                      Text(q.detail).fontFamily(this.uiFontFamily)
+                        .fontSize(11)
+                        .fontColor(index === this.quickIndex ? '#D8E4EE' : '#808080')
+                        .maxLines(1)
+                        .margin({ left: 10 })
+                    }
                   }
                   .width('100%')
                   .height(28)
@@ -3329,7 +3782,8 @@ struct Index {
                     this.pickQuick(index);
                   })
                 }
-              }, (q: QuickFile, index: number) => q.path + ':' + index.toString())
+              }, (q: QuickItem, index: number) => q.kind + ':' + q.path + ':' + q.command
+                + ':' + q.title + ':' + index.toString())
             }
             .width('100%')
             .height(300)

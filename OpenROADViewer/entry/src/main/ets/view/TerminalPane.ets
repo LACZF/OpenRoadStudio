@@ -22,6 +22,8 @@ export struct TerminalPane {
   // The visible screen, as one string.  A single Text is the most predictable
   // thing ArkUI can lay out; the scrollback stays in the Rust model.
   @State cursorOn: boolean = true;
+  @State selStart: number = -1;
+  @State selEnd: number = -1;
 
   private session: TermSession = new TermSession();
   private scroller: Scroller = new Scroller();
@@ -37,11 +39,14 @@ export struct TerminalPane {
   private repaintTimer: number = -1;
   private dirty: boolean = false;
   private dataArrived: boolean = false;
-  private copyTimer: number = -1;
   private selectedText: string = '';
   private blinkTicks: number = 0;
   private areaW: number = 0;
   private areaH: number = 0;
+  private lastClickMs: number = 0;
+  private lastClickX: number = 0;
+  private lastClickY: number = 0;
+  private customSelectMs: number = 0;
 
   private charWidth(): number {
     const size: number = this.terminalFontSize > 0 ? this.terminalFontSize : 13;
@@ -84,6 +89,9 @@ export struct TerminalPane {
     this.missing = false;
     this.note = '';
     this.sizeText = '';
+    this.selStart = -1;
+    this.selEnd = -1;
+    this.selectedText = '';
     if (s === undefined) {
       this.missing = true;
       this.note = 'terminal is gone (host restarted?)';
@@ -119,8 +127,10 @@ export struct TerminalPane {
       this.blinkTicks += 1;
       if (this.blinkTicks >= 33) {
         this.blinkTicks = 0;
-        this.cursorOn = !this.cursorOn;
-        this.dirty = true;
+        if (this.selectedText.length === 0) {
+          this.cursorOn = !this.cursorOn;
+          this.dirty = true;
+        }
       }
       if (!this.dirty) {
         return;
@@ -374,13 +384,99 @@ export struct TerminalPane {
 
   private autoCopy(text: string): void {
     this.selectedText = text;
-    if (this.copyTimer >= 0) {
-      clearTimeout(this.copyTimer);
+    this.copyText(text);
+  }
+
+  private handleMouse(e: MouseEvent): void {
+    if (e.button === MouseButton.Right && e.action === MouseAction.Press) {
+      e.stopPropagation();
+      this.focus();
+      this.pasteFromClipboard();
     }
-    this.copyTimer = setTimeout(() => {
-      this.copyTimer = -1;
-      this.copyText(this.selectedText);
-    }, 250);
+  }
+
+  private isWordSeparator(c: string): boolean {
+    switch (c) {
+      case ' ': case '\t': case '\r': case '\n':
+      case '\'': case '"': case '`':
+      case '(': case ')': case '[': case ']': case '{': case '}':
+      case '<': case '>': case ';': case '|': case '&': case ',':
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  private handleTextMouse(e: MouseEvent): void {
+    if (e.button === MouseButton.Right) {
+      return;
+    }
+    if (e.button !== MouseButton.Left || e.action !== MouseAction.Press) {
+      return;
+    }
+    const now: number = Date.now();
+    if (now - this.lastClickMs <= 450
+        && Math.abs(e.x - this.lastClickX) <= 8
+        && Math.abs(e.y - this.lastClickY) <= 8) {
+      this.lastClickMs = 0;
+      e.stopPropagation();
+      this.selectWordAt(e.x, e.y);
+      return;
+    }
+    this.lastClickMs = now;
+    this.lastClickX = e.x;
+    this.lastClickY = e.y;
+  }
+
+  private selectWordAt(x: number, y: number): void {
+    if (!this.ready || this.screen.length === 0) {
+      return;
+    }
+    const lines: string[] = this.screen.split('\n');
+    if (lines.length === 0) {
+      return;
+    }
+    let row: number = Math.floor((y - 4) / this.lineHeightPx());
+    if (row < 0) {
+      row = 0;
+    }
+    if (row >= lines.length) {
+      row = lines.length - 1;
+    }
+    const line: string = lines[row];
+    if (line.length === 0) {
+      return;
+    }
+    let col: number = Math.floor((x - 6) / this.charWidth());
+    if (col < 0) {
+      col = 0;
+    }
+    if (col >= line.length) {
+      col = line.length - 1;
+    }
+    if (this.isWordSeparator(line.charAt(col))) {
+      return;
+    }
+    let start: number = col;
+    let end: number = col;
+    while (start > 0 && !this.isWordSeparator(line.charAt(start - 1))) {
+      start -= 1;
+    }
+    while (end + 1 < line.length && !this.isWordSeparator(line.charAt(end + 1))) {
+      end += 1;
+    }
+    let base: number = 0;
+    for (let i: number = 0; i < row; i++) {
+      base += lines[i].length + 1;
+    }
+    const text: string = line.substring(start, end + 1);
+    if (text.length === 0) {
+      return;
+    }
+    this.customSelectMs = Date.now();
+    this.selStart = base + start;
+    this.selEnd = base + end + 1;
+    this.autoCopy(text);
   }
 
   private send(s: string): void {
@@ -451,21 +547,36 @@ export struct TerminalPane {
             .width('100%')
             .padding({ left: 6, right: 6, top: 4 })
             .copyOption(CopyOptions.LocalDevice)
+            .selection(this.selStart, this.selEnd)
             .onTextSelectionChange((start: number, end: number) => {
+              if (this.customSelectMs > 0 && Date.now() - this.customSelectMs < 180) {
+                return;
+              }
               const all: string = this.screen;
               if (start >= 0 && end > start && end <= all.length) {
+                this.selStart = start;
+                this.selEnd = end;
                 this.autoCopy(all.substring(start, end));
               } else if (start === end || end < 0) {
+                this.selStart = -1;
+                this.selEnd = -1;
                 this.selectedText = '';
               }
+            })
+            .onMouse((e: MouseEvent) => {
+              this.handleTextMouse(e);
             })
         }
         .layoutWeight(1)
         .width('100%')
         .align(Alignment.TopStart)
         .scrollBar(BarState.Auto)
+        .edgeEffect(EdgeEffect.None, { alwaysEnabled: false })
         .onAreaChange((oldValue: Area, newValue: Area) => {
           this.onSize(Number(newValue.width), Number(newValue.height));
+        })
+        .onMouse((e: MouseEvent) => {
+          this.handleMouse(e);
         })
         .onClick(() => {
           this.focus();

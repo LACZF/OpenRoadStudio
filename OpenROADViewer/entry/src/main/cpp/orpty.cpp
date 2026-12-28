@@ -104,7 +104,7 @@ napi_value Open(napi_env env, napi_callback_info info)
     const std::string command = argc >= 7 ? getString(env, argv[6]) : std::string();
     const std::string runtimeRoot = argc >= 8 ? getString(env, argv[7]) : std::string();
 
-    int master = posix_openpt(O_RDWR | O_NOCTTY);
+    int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (master < 0) {
         OH_LOG_Print(LOG_APP, LOG_ERROR, 0, kTAG, "posix_openpt failed errno=%{public}d", errno);
         napi_value out = nullptr;
@@ -118,8 +118,12 @@ napi_value Open(napi_env env, napi_callback_info info)
         napi_create_int32(env, -1, &out);
         return out;
     }
+    fcntl(master, F_SETFD, FD_CLOEXEC);
     const char *slaveName = ptsname(master);
-    const int slave = slaveName == nullptr ? -1 : open(slaveName, O_RDWR | O_NOCTTY);
+    const int slave = slaveName == nullptr ? -1 : open(slaveName, O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (slave >= 0) {
+        fcntl(slave, F_SETFD, FD_CLOEXEC);
+    }
     if (slave < 0) {
         OH_LOG_Print(LOG_APP, LOG_ERROR, 0, kTAG, "open slave failed errno=%{public}d", errno);
         close(master);

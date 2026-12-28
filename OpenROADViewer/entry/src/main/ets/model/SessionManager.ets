@@ -138,7 +138,9 @@ export class SessionManager {
       }
       try {
         let buf: ArrayBuffer | null = orpty.read(handle);
-        while (buf !== null && buf.byteLength > 0) {
+        let rounds: number = 0;
+        while (buf !== null && buf.byteLength > 0 && rounds < 16) {
+          rounds += 1;
           const h: ((chan: number, data: Uint8Array) => void) | undefined =
             this.dataHandlers.get(chan);
           if (h !== undefined) {
@@ -262,21 +264,19 @@ export class SessionManager {
   // A terminal gets a port of its own so `openroad -gui` typed in it lands in
   // a new tab instead of reusing the launch session.
   async allocateViewerPort(): Promise<number> {
-    return this.allocatePort();
+    return this.reservePort();
   }
 
-  private async allocatePort(): Promise<number> {
+  private reservePort(): number {
     for (let p: number = FIRST_SESSION_PORT; p <= LAST_SESSION_PORT; p++) {
       if (this.usedPorts.has(p)) {
         continue;
       }
-      const srv: FrameServer = this.serverFor(p);
-      try {
-        await srv.start();
-      } catch (e) {
-        continue;
-      }
       this.usedPorts.add(p);
+      const srv: FrameServer = this.serverFor(p);
+      srv.start().catch((e: Object) => {
+        hilog.warn(0x0000, TAG, 'session port %{public}d listen failed', p);
+      });
       return p;
     }
     throw new Error('no free viewer port');
@@ -319,7 +319,7 @@ export class SessionManager {
 
     let port: number = 0;
     try {
-      port = await this.allocatePort();
+      port = this.reservePort();
     } catch (e) {
       tab.note = 'no free port';
       this.onChanged();
@@ -353,7 +353,10 @@ export class SessionManager {
     } else {
       try {
         const runtimeRoot: string = orfsRuntimeRoot();
-        await ensureRuntime().catch(() => false);
+        // The shell does not need the extracted runtime to show a prompt;
+        // only openroad/flow commands do.  Keep extraction in the background
+        // so opening a terminal is immediate.
+        ensureRuntime().catch(() => false);
         const handle: number = orpty.open(120, 40, cwd, homeDir, port, binRoot, command, runtimeRoot);
         if (handle < 0) {
           tab.note = 'shell failed';
@@ -447,6 +450,29 @@ export class SessionManager {
       }
     }
     const tab: TabItem = this.newTab(TabKind.SHORTCUTS, 'Keyboard Shortcuts', '');
+    this.activeId = tab.id;
+    this.onChanged();
+    return tab;
+  }
+
+  openSchematic(root: string, title: string, moduleName: string = '',
+                sourceFile: string = ''): TabItem {
+    for (const t of this.tabs) {
+      if (t.kind === TabKind.SCHEMATIC && t.path === root) {
+        t.moduleName = moduleName;
+        t.file = sourceFile;
+        if (title.length > 0) {
+          t.title = title;
+        }
+        this.activeId = t.id;
+        this.onChanged();
+        return t;
+      }
+    }
+    const tab: TabItem = this.newTab(TabKind.SCHEMATIC,
+      title.length > 0 ? title : 'Schematic', root);
+    tab.moduleName = moduleName;
+    tab.file = sourceFile;
     this.activeId = tab.id;
     this.onChanged();
     return tab;

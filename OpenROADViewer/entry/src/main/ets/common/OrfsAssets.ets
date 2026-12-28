@@ -327,12 +327,47 @@ export async function ensurePdks(): Promise<boolean> {
   return extractComponent('pdks', root + '/orfs-pdk');
 }
 
+export function ensureExampleMakefile(projectRoot: string): void {
+  if (projectRoot.length === 0 || fileIo.accessSync(projectRoot + '/Makefile')) {
+    return;
+  }
+  const ctx: common.UIAbilityContext | undefined = context();
+  if (ctx === undefined) {
+    return;
+  }
+  try {
+    const raw: Uint8Array = ctx.resourceManager.getRawFileContentSync('orfs/example-Makefile.mk');
+    let text: string = '';
+    for (let i: number = 0; i < raw.byteLength; i++) {
+      text += String.fromCharCode(raw[i]);
+    }
+    writeSmall(projectRoot + '/Makefile', text);
+  } catch (e) {
+    hilog.warn(0x0000, TAG, 'example Makefile write failed');
+  }
+}
+
 export async function ensureExample(): Promise<boolean> {
   const root: string = filesRoot();
   if (root.length === 0) {
     return false;
   }
-  return extractComponent('example', root + '/orfs-examples');
+  const exRoot: string = root + '/orfs-examples';
+  const marker: string = root + '/orfs-example.ready';
+  if (readyOf('example') && (!fileIo.accessSync(exRoot + '/sky130hd-gcd/Makefile')
+      || !fileIo.accessSync(exRoot + '/sky130hd-ibex/Makefile'))) {
+    try {
+      fileIo.unlinkSync(marker);
+    } catch (e) {
+      // A missing marker means the component is extracted again below.
+    }
+  }
+  const ok: boolean = await extractComponent('example', exRoot);
+  if (ok) {
+    ensureExampleMakefile(exRoot + '/sky130hd-gcd');
+    ensureExampleMakefile(exRoot + '/sky130hd-ibex');
+  }
+  return ok;
 }
 
 export async function ensureHelp(): Promise<boolean> {

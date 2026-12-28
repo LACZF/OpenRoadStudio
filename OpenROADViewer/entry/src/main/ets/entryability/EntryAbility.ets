@@ -7,6 +7,7 @@ import { ensureTermAssets } from '../common/TermAssets';
 import { SessionManager } from '../model/SessionManager';
 import { ensureFontSettings, loadFontSettings } from '../common/FontSettings';
 import { ensureTerminalProfiles, loadTerminalProfiles } from '../common/TerminalProfiles';
+import { loadAppSettings } from '../common/AppSettings';
 
 const DOMAIN = 0x0000;
 const TAG = 'ORViewer';
@@ -60,8 +61,13 @@ export default class EntryAbility extends UIAbility {
     // sandbox workspace and for the system file pickers, and `path` opens a
     // file that is already reachable from the app.
     AppStorage.setOrCreate('abilityContext', this.context);
-    loadFontSettings(this.context).catch(() => {});
-    loadTerminalProfiles(this.context).catch(() => {});
+    loadFontSettings(this.context).then(() => {
+      return loadTerminalProfiles(this.context);
+    }).then(() => {
+      loadAppSettings();
+    }).catch(() => {
+      loadAppSettings();
+    });
     if (!this.guiMode) {
       ensureTermAssets().catch(() => {});
     }

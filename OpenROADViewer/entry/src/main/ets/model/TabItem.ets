@@ -7,6 +7,7 @@ export class TabKind {
   static readonly SETTINGS: string = 'settings';
   static readonly SHORTCUTS: string = 'shortcuts';
   static readonly HELP: string = 'help';
+  static readonly SCHEMATIC: string = 'schematic';
 }
 
 // One tab.  @Observed so a title or dirty flag changing repaints the tab strip
@@ -22,9 +23,10 @@ export class TabItem {
   port: number = 0;
   // PTY channel of a terminal tab.
   chan: number = 0;
-  // Commit and file a diff tab shows.
+  // Commit and file a diff tab shows; schematic target module / source file.
   commit: string = '';
   file: string = '';
+  moduleName: string = '';
   dirty: boolean = false;
   connected: boolean = false;
   // Shown under the title or in the status bar: an error, an exit code, ...

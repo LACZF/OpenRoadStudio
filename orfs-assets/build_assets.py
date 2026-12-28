@@ -25,6 +25,8 @@ STAGE = '/data/storage/el2/base/temp/deveco/orfs-stage'
 OUT = os.path.join(ROOT, 'ohos/OpenROADViewer/entry/src/main/resources/rawfile/orfs')
 CHUNK_SIZE = 12 * 1024 * 1024
 VERSION = 'orfs-2026-12-27-v4'
+EXAMPLE_MAKEFILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                'example-Makefile.mk')
 READELF = os.path.join(HB, 'bin/readelf')
 SKIP_LIBS = {'libc.so', 'ld-musl-aarch64.so.1'}
 SHEBANG_PLACEHOLDER_BASH = '#!/bin/sh\n'
@@ -341,10 +343,16 @@ This project is the packaged OpenROAD-flow-scripts RTL-to-GDS example.
 * `constraint.sdc` – timing constraints
 * `config.mk` – ORFS design configuration
 * `project.json` – OpenRoad Studio project metadata
+* `Makefile` – run stages or the whole flow, optionally opening the GUI
 * `build/` – generated logs, results and reports (`6_final.gds` under `build/results/sky130hd/gcd/base/`)
 
-Run the flow from the Flow panel or with the bundled `orfs-run` helper.
+Run the flow from the Flow panel, or from a terminal in this folder:
+
+    make all            # all stages, headless
+    make all GUI=1      # all stages, then open final result in the GUI
+    make synth GUI=1    # one stage (synth/floorplan/place/cts/route/finish)
 ''')
+    shutil.copy2(EXAMPLE_MAKEFILE, os.path.join(proj, 'Makefile'))
 
     ibex = os.path.join(ex, 'sky130hd-ibex')
     mkdir(os.path.join(ibex, 'rtl'))
@@ -403,11 +411,14 @@ lowRISC Ibex RV32IMC/EMC two-stage RISC-V core (ibex_core) on sky130hd.
 * `fastroute.tcl` - routing layer adjustments
 * `config.mk` - ORFS design configuration (uses the slang synthesis frontend)
 * `project.json` - OpenRoad Studio project metadata
+* `Makefile` - run stages or the whole flow, optionally opening the GUI
 * `build/` - generated logs, results and reports (`6_final.gds` under `build/results/sky130hd/ibex_core/base/`)
 
 Run the flow from the Flow panel; ibex is much larger than gcd so expect a
-longer runtime. Use Run All or run stages one by one.
+longer runtime. Use Run All or run stages one by one. From a terminal in this
+folder: `make all`, `make all GUI=1`, or `make synth GUI=1` etc.
 ''')
+    shutil.copy2(EXAMPLE_MAKEFILE, os.path.join(ibex, 'Makefile'))
     return ex
 
 
@@ -585,6 +596,7 @@ HELP_GUIDE = '''# 工程示例使用指导（OpenROAD Studio）
 
 ```
 sky130hd-gcd/
+  Makefile          按阶段/全流程执行，GUI=1 可用 GUI 打开
   config.mk         ORFS design 配置
   constraint.sdc    SDC 时序约束
   rtl/gcd.v         顶层模块 gcd 的 RTL
@@ -592,6 +604,7 @@ sky130hd-gcd/
   build/            运行产物（logs/results/reports/objects/tmp）
 
 sky130hd-ibex/
+  Makefile          按阶段/全流程执行，GUI=1 可用 GUI 打开
   config.mk         ORFS design 配置（slang 前端）
   constraint.sdc    SDC 时序约束
   fastroute.tcl     全局布线层调整
@@ -606,7 +619,7 @@ sky130hd-ibex/
 - **单阶段/勾选**：阶段前复选框选择要运行的阶段；阶段失败打红叉并查看对应日志。
 - **停止/重跑**：运行中可 Stop；重新运行会复用已有结果或按需要重跑。
 - **结果报告**：Flow 面板列出 `results/` 与 `reports/`；可在 GUI 单选开启后自动打开阶段 ODB 或最终 GDS。
-- **终端方式**：终端内可使用 `orfs-env`/`orfs-run`，或通过 `make --file=<runtime>/flow/Makefile DESIGN_CONFIG=<project>/build/generated/design-config.mk WORK_HOME=<project>/build all` 复现。
+- **终端方式**：在示例工程目录直接执行 `make all`（全流程）、`make synth|floorplan|place|cts|route|finish`（单阶段），追加 `GUI=1` 可在完成后用 GUI 打开（例如 `make all GUI=1`、`make synth GUI=1`）；`make gui` 等价于全流程后打开最终结果。Makefile 会自动定位运行时与 PDK 路径，也可用 `RUNTIME_ROOT=...`、`PDK_ROOT=...`、`DESIGN_CONFIG=...` 覆盖。
 
 ## 修改示例
 
@@ -851,6 +864,7 @@ def main():
         manifest_lines.append('%s|%d|%d' % (name, size, idx))
         log('%s chunks=%d' % (name, idx))
 
+    shutil.copy2(EXAMPLE_MAKEFILE, os.path.join(out, 'example-Makefile.mk'))
     with open(os.path.join(out, 'manifest.txt'), 'w') as f:
         f.write('\n'.join(manifest_lines) + '\n')
     with open(os.path.join(out, 'version.txt'), 'w') as f:

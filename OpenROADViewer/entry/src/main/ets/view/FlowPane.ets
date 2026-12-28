@@ -83,6 +83,7 @@ export struct FlowPane {
   onOpenFile: (path: string) => void = (path: string) => {};
   onRevealFolder: (path: string) => void = (path: string) => {};
   onShowOutput: () => void = () => {};
+  onOpenSchematic: () => void = () => {};
 
   @State project: ProjectInfo | undefined = undefined;
   @State projectName: string = '';
@@ -426,6 +427,18 @@ export struct FlowPane {
                   if (!this.running && !this.busy) {
                     this.status = 'Use terminal: make clean_all';
                   }
+                })
+              Text('Schematic').fontFamily(this.uiFontFamily)
+                .fontSize(10)
+                .fontColor(this.busy ? '#888888' : '#D0D0D0')
+                .height(28)
+                .width(68)
+                .textAlign(TextAlign.Center)
+                .backgroundColor('#3A3D41')
+                .borderRadius(3)
+                .margin({ left: 4 })
+                .onClick(() => {
+                  this.onOpenSchematic();
                 })
             }
             .width('100%')

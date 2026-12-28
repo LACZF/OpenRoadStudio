@@ -4,6 +4,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ensureFontSettings, loadFontSettings } from '../common/FontSettings';
 import { ensureTerminalProfiles, loadTerminalProfiles } from '../common/TerminalProfiles';
+import { loadAppSettings } from '../common/AppSettings';
 import { VIEWER_DEFAULT_PORT } from '../common/ViewerProtocol';
 import { ensureTermAssets } from '../common/TermAssets';
 
@@ -19,8 +20,13 @@ export default class WorkbenchAbility extends UIAbility {
     AppStorage.setOrCreate('viewerPort', VIEWER_DEFAULT_PORT);
     AppStorage.setOrCreate('hostPort', 46000);
     AppStorage.setOrCreate('abilityContext', this.context);
-    loadFontSettings(this.context).catch(() => {});
-    loadTerminalProfiles(this.context).catch(() => {});
+    loadFontSettings(this.context).then(() => {
+      return loadTerminalProfiles(this.context);
+    }).then(() => {
+      loadAppSettings();
+    }).catch(() => {
+      loadAppSettings();
+    });
     ensureTermAssets().catch(() => {});
     let startupPath: string = '';
     let openExample: string = '';

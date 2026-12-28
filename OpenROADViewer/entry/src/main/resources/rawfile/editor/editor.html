@@ -87,13 +87,156 @@
       b.onCursor(c.line + 1, c.ch + 1);
     }
   }
-  cm.on('cursorActivity', emitCursor);
+  var navStack = [];
+  var navIndex = -1;
+  var navTimer = null;
+  var navApplying = false;
+  function recordNav() {
+    if (navApplying) return;
+    var c = cm.getCursor();
+    var last = navIndex >= 0 && navIndex < navStack.length ? navStack[navIndex] : null;
+    if (last && last.line === c.line && last.ch === c.ch) return;
+    navStack = navStack.slice(0, navIndex + 1);
+    navStack.push({ line: c.line, ch: c.ch });
+    if (navStack.length > 100) navStack.shift();
+    navIndex = navStack.length - 1;
+  }
+  cm.on('cursorActivity', function () {
+    emitCursor();
+    if (!ready || navApplying) return;
+    clearTimeout(navTimer);
+    navTimer = setTimeout(recordNav, 400);
+  });
+  function goNav(delta) {
+    if (navStack.length === 0) return;
+    if (navIndex < 0) navIndex = navStack.length - 1;
+    var ni = navIndex + delta;
+    if (ni < 0 || ni >= navStack.length) return;
+    navIndex = ni;
+    navApplying = true;
+    clearTimeout(navTimer);
+    var pos = navStack[navIndex];
+    cm.setCursor({ line: pos.line, ch: pos.ch });
+    cm.scrollIntoView({ line: pos.line, ch: pos.ch }, 120);
+    cm.focus();
+    setTimeout(function () { navApplying = false; }, 120);
+  }
+  window.editorGoBack = function () { goNav(-1); };
+  window.editorGoForward = function () { goNav(1); };
+  window.editorTransform = function (kind) {
+    var s = cm.getSelection();
+    if (!s) return;
+    var out = s;
+    if (kind === 'upper') out = s.toUpperCase();
+    else if (kind === 'lower') out = s.toLowerCase();
+    else if (kind === 'title') {
+      out = s.toLowerCase().replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); });
+    }
+    cm.replaceSelection(out);
+    cm.focus();
+  };
+  window.editorDuplicateLine = function () {
+    var c = cm.getCursor();
+    var text = cm.getLine(c.line) || '';
+    cm.replaceRange(text + '\n', { line: c.line, ch: 0 });
+    cm.setCursor({ line: c.line + 1, ch: c.ch });
+    cm.focus();
+  };
+  window.editorMoveLine = function (dir) {
+    var cur = cm.getCursor();
+    var l = cur.line;
+    var target = l + dir;
+    if (target < 0 || target >= cm.lineCount()) return;
+    var t = cm.getLine(l) || '';
+    var other = cm.getLine(target) || '';
+    if (dir < 0) {
+      cm.replaceRange(t + '\n' + other, { line: target, ch: 0 }, { line: l, ch: t.length });
+    } else {
+      cm.replaceRange(other + '\n' + t, { line: l, ch: 0 }, { line: target, ch: other.length });
+    }
+    cm.setCursor({ line: target, ch: Math.min(cur.ch, cm.getLine(target).length) });
+    cm.focus();
+  };
+  window.editorToggleComment = function () {
+    var from = cm.getCursor('from');
+    var to = cm.getCursor('to');
+    var startLine = from.line;
+    var endLine = to.line;
+    var mode = cm.getOption('mode') || '';
+    var prefix = /python|shell|tcl|yaml|coffeescript/.test(mode) ? '#' : '//';
+    var lines = [];
+    var allCommented = true;
+    var any = false;
+    for (var i = startLine; i <= endLine; i++) {
+      var text = cm.getLine(i) || '';
+      lines.push(text);
+      var trimmed = text.replace(/^\s*/, '');
+      if (trimmed.length > 0) {
+        any = true;
+        if (trimmed.indexOf(prefix) !== 0) allCommented = false;
+      }
+    }
+    if (!any) return;
+    var out = [];
+    for (var j = 0; j < lines.length; j++) {
+      var line = lines[j];
+      if (/^\s*$/.test(line)) { out.push(line); continue; }
+      if (allCommented) {
+        var indent0 = /^\s*/.exec(line)[0];
+        var rest = line.substring(indent0.length);
+        if (rest.indexOf(prefix) === 0) {
+          rest = rest.substring(prefix.length);
+          if (rest.charAt(0) === ' ') rest = rest.substring(1);
+        }
+        out.push(indent0 + rest);
+      } else {
+        var indent = /^\s*/.exec(line)[0];
+        out.push(indent + prefix + ' ' + line.substring(indent.length));
+      }
+    }
+    cm.replaceRange(out.join('\n'), { line: startLine, ch: 0 },
+      { line: endLine, ch: (cm.getLine(endLine) || '').length });
+    cm.focus();
+  };
   window.addEventListener('contextmenu', function (e) {
     e.preventDefault();
+    try {
+      window.orfsContextPos = cm.coordsChar({ left: e.clientX, top: e.clientY });
+    } catch (err) {
+      window.orfsContextPos = null;
+    }
     var b = bridge();
     if (b && b.onContext) b.onContext(e.clientX, e.clientY);
   });
   window.orfsGetDoc = function () { return cm.getValue(); };
+  window.orfsFindModule = function () {
+    var cur = window.orfsContextPos || cm.getCursor();
+    window.orfsContextPos = null;
+    var lines = cm.getValue().split('\n');
+    var line = lines[cur.line] || '';
+    var reDef = /\b(?:macro)?module\s+(?:automatic\s+|static\s+)?([A-Za-z_\\][A-Za-z0-9_$\\:]*)/;
+    var m = reDef.exec(line);
+    if (m) return m[1];
+    // Right-click on an instantiation's module type opens that submodule.
+    var start = cur.ch, end = cur.ch;
+    while (start > 0 && /[A-Za-z0-9_$\\]/.test(line.charAt(start - 1))) start--;
+    while (end < line.length && /[A-Za-z0-9_$\\]/.test(line.charAt(end))) end++;
+    var word = line.substring(start, end);
+    if (word) {
+      var inst = /\b([A-Za-z_\\][A-Za-z0-9_$\\]*)\s*(?:#\s*\([^)]*\)\s*)?[A-Za-z_\\][A-Za-z0-9_$\\]*\s*\(/.exec(line);
+      if (inst && inst[1] === word
+          && !/^(if|for|while|case|always|always_comb|always_ff|assign|function|task|module)$/.test(word)) {
+        return word;
+      }
+    }
+    for (var i = cur.line - 1; i >= 0; i--) {
+      var s = lines[i];
+      if (/\bendmodule\b/.test(s)) break;
+      var mm = reDef.exec(s);
+      if (mm) return mm[1];
+    }
+    return word || '';
+  };
   window.setReadOnly = function (ro) { cm.setOption('readOnly', ro ? 'nocursor' : false); };
   window.focusEditor = function () { cm.focus(); };
   window.setFont = function (family, size, lineHeight) {

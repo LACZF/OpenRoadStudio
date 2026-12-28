@@ -312,7 +312,9 @@ export class FlowRunner {
               orpty.write(handle, ab);
             }
             let chunk: ArrayBuffer | null = orpty.read(handle);
-            while (chunk !== null) {
+            let rounds: number = 0;
+            while (chunk !== null && chunk.byteLength > 0 && rounds < 16) {
+              rounds += 1;
               outBuf += decodeAscii(new Uint8Array(chunk));
               if (outBuf.length > 65536) {
                 outBuf = outBuf.substring(outBuf.length - 32768);

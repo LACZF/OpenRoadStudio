@@ -6,6 +6,8 @@ import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit';
 import { encodeUtf8 } from '../common/HostProtocol';
 import { LocalError, LocalRead, readFile, writeFile } from '../common/LocalFs';
 import { SessionManager } from '../model/SessionManager';
+import { applySettingsFileIfNeeded } from '../common/AppSettings';
+import { ShortcutStore } from '../common/Shortcuts';
 
 const TAG: string = 'ORStudio';
 const MAX_EDIT: number = 2 * 1024 * 1024;
@@ -108,6 +110,8 @@ export struct CodeEditorPane {
   @StorageLink('editorFontSize') @Watch('onFontChanged') editorFontSize: number = 13;
   @StorageLink('editorLineHeight') @Watch('onFontChanged') editorLineHeight: number = 20;
   @StorageLink('editorBlurTick') @Watch('onBlurTick') editorBlurTick: number = 0;
+  onOpenSchematic: (moduleName: string, filePath: string) => void =
+    (moduleName: string, filePath: string) => {};
 
   @State loaded: boolean = false;
   @State readOnly: boolean = false;
@@ -169,7 +173,7 @@ export struct CodeEditorPane {
     };
     this.bridge.context = (x: number, y: number) => {
       const maxX: number = this.paneW > 190 ? this.paneW - 190 : 0;
-      const maxY: number = this.paneH > 190 ? this.paneH - 190 : 0;
+      const maxY: number = this.paneH > 270 ? this.paneH - 270 : 0;
       this.menuX = Math.max(0, Math.min(maxX, Math.round(x)));
       this.menuY = Math.max(0, Math.min(maxY, Math.round(y)));
       this.menuOpen = true;
@@ -321,6 +325,50 @@ export struct CodeEditorPane {
       case 'selectLine':
         script = 'var c=cm.getCursor();var l=cm.getLine(c.line);cm.setSelection({line:c.line,ch:0},{line:c.line,ch:l.length})';
         break;
+      case 'trimLeading':
+        script = '(function(){var d=cm.getDoc();var t=d.getValue();var n=t.replace(/^[ \\t]+/gm,"");'
+          + 'if(n!==t){var c=d.getCursor();var s=cm.getScrollInfo();d.setValue(n);d.setCursor(c);cm.scrollTo(s.left,s.top);}})()';
+        break;
+      case 'trimTrailing':
+        script = '(function(){var d=cm.getDoc();var t=d.getValue();var n=t.replace(/[ \\t]+$/gm,"");'
+          + 'if(n!==t){var c=d.getCursor();var s=cm.getScrollInfo();d.setValue(n);d.setCursor(c);cm.scrollTo(s.left,s.top);}})()';
+        break;
+      case 'uppercase':
+        script = 'editorTransform("upper")';
+        break;
+      case 'lowercase':
+        script = 'editorTransform("lower")';
+        break;
+      case 'titleCase':
+        script = 'editorTransform("title")';
+        break;
+      case 'goBack':
+        script = 'editorGoBack()';
+        break;
+      case 'goForward':
+        script = 'editorGoForward()';
+        break;
+      case 'duplicateLine':
+        script = 'editorDuplicateLine()';
+        break;
+      case 'deleteLine':
+        script = 'cm.execCommand("deleteLine");cm.focus()';
+        break;
+      case 'moveLineUp':
+        script = 'editorMoveLine(-1)';
+        break;
+      case 'moveLineDown':
+        script = 'editorMoveLine(1)';
+        break;
+      case 'toggleComment':
+        script = 'editorToggleComment()';
+        break;
+      case 'indentMore':
+        script = 'cm.execCommand("indentMore");cm.focus()';
+        break;
+      case 'indentLess':
+        script = 'cm.execCommand("indentLess");cm.focus()';
+        break;
       default:
         script = '';
         break;
@@ -467,6 +515,22 @@ export struct CodeEditorPane {
     }
   }
 
+  private menuOpenSchematic(): void {
+    if (!this.webReady) {
+      this.onOpenSchematic('', this.path);
+      return;
+    }
+    try {
+      this.controller.runJavaScript('orfsFindModule()', (err: BusinessError, result: string) => {
+        const name: string = err === undefined && typeof result === 'string'
+          ? result.trim() : '';
+        this.onOpenSchematic(name, this.path);
+      });
+    } catch (e) {
+      this.onOpenSchematic('', this.path);
+    }
+  }
+
   @Builder EditorMenuRow(key: string, label: string, action: () => void) {
     Row() {
       Text(label).fontFamily(this.uiFontFamily)
@@ -577,6 +641,8 @@ export struct CodeEditorPane {
       this.originalText = this.text;
       this.mgr.setDirty(this.tabId, false);
       this.status = 'saved';
+      applySettingsFileIfNeeded(this.path);
+      ShortcutStore.instance().reloadFromFileIfNeeded(this.path);
     } catch (e) {
       const err: LocalError = e as LocalError;
       if (err.code === -17) {
@@ -686,6 +752,13 @@ export struct CodeEditorPane {
               })
               this.EditorMenuRow('redo', 'Redo', () => {
                 this.menuRedo();
+              })
+              Divider()
+                .strokeWidth(1)
+                .color('#3F3F46')
+                .margin({ top: 4, bottom: 4 })
+              this.EditorMenuRow('schematic', 'Open Gate Schematic', () => {
+                this.menuOpenSchematic();
               })
             }
             .width(170)

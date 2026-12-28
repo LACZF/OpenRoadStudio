@@ -166,6 +166,29 @@ export class QuickFile {
   score: number = 0;
 }
 
+export class QuickItem {
+  kind: string = 'file'; // file | symbol | command
+  title: string = '';
+  subtitle: string = '';
+  detail: string = '';
+  path: string = '';
+  line: number = 0;
+  command: string = '';
+  score: number = 0;
+}
+
+export class QuickSymbol {
+  path: string = '';
+  rel: string = '';
+  name: string = '';
+  kind: string = '';
+  line: number = 0;
+}
+
+export function fuzzyMatchScore(text: string, query: string): number {
+  return fuzzyScore(text, query);
+}
+
 function relToRoot(root: string, path: string): string {
   if (root.length > 0 && path.startsWith(root)) {
     let rel: string = path.substring(root.length);
@@ -284,6 +307,203 @@ export function rankFiles(files: string[], root: string, query: string, limit: n
     return a.rel > b.rel ? 1 : 0;
   });
   return out.slice(0, limit);
+}
+
+export function rankQuickFiles(files: string[], root: string, query: string,
+  limit: number): QuickItem[] {
+  const ranked: QuickFile[] = rankFiles(files, root, query, limit);
+  const out: QuickItem[] = [];
+  for (const f of ranked) {
+    const it: QuickItem = new QuickItem();
+    it.kind = 'file';
+    it.title = f.name;
+    it.subtitle = f.dir;
+    it.path = f.path;
+    it.score = f.score;
+    out.push(it);
+  }
+  return out;
+}
+
+class SymbolRule {
+  re: RegExp;
+  kind: string;
+  checkMake: boolean = false;
+
+  constructor(re: RegExp, kind: string) {
+    this.re = re;
+    this.kind = kind;
+  }
+}
+
+const SYMBOL_RULES: SymbolRule[] = [
+  new SymbolRule(new RegExp('^\\s*(?:module|macromodule)\\s+([A-Za-z_][A-Za-z0-9_$]*)'), 'module'),
+  new SymbolRule(new RegExp('^\\s*(?:interface|package|program|primitive|checker)\\s+([A-Za-z_][A-Za-z0-9_$]*)'), 'interface'),
+  new SymbolRule(new RegExp('^\\s*(?:function|task)\\s+(?:automatic\\s+)?(?:[A-Za-z_][A-Za-z0-9_$.:\\[\\]]*\\s+)?([A-Za-z_][A-Za-z0-9_$]*)\\s*[;(#]'), 'function'),
+  new SymbolRule(new RegExp('^\\s*(?:async\\s+)?def\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\('), 'function'),
+  new SymbolRule(new RegExp('^\\s*class\\s+([A-Za-z_][A-Za-z0-9_]*)'), 'class'),
+  new SymbolRule(new RegExp('^\\s*(?:export\\s+)?(?:async\\s+)?(?:function|func|fn)\\s+([A-Za-z_$][A-Za-z0-9_$]*)'), 'function'),
+  new SymbolRule(new RegExp('^\\s*(?:export\\s+)?(?:const|let|var)\\s+([A-Za-z_$][A-Za-z0-9_$]*)'), 'variable'),
+  new SymbolRule(new RegExp('^\\s*(?:public\\s+|private\\s+|protected\\s+|internal\\s+|abstract\\s+|static\\s+|sealed\\s+|data\\s+|open\\s+)*(?:class|struct|union|enum|interface|trait|namespace|mod|type|record|object)\\s+([A-Za-z_][A-Za-z0-9_]*)'), 'type'),
+  new SymbolRule(new RegExp('^\\s*proc\\s+([^\\s{]+)'), 'function'),
+  new SymbolRule(new RegExp('^\\s*(?:function\\s+)?([A-Za-z_][A-Za-z0-9_-]*)\\s*\\(\\)\\s*\\{?'), 'function'),
+  new SymbolRule(new RegExp('^\\s*#define\\s+([A-Za-z_][A-Za-z0-9_]*)'), 'macro'),
+  new SymbolRule(new RegExp('^\\s*(?:public\\s+|private\\s+|protected\\s+|static\\s+|inline\\s+|virtual\\s+|extern\\s+|const\\s+|unsigned\\s+|signed\\s+|struct\\s+|enum\\s+)*[A-Za-z_][A-Za-z0-9_:<>~*&\\s]*\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\([^;]*\\)\\s*(?:const\\s*)?[{;]?\\s*$'), 'function')
+];
+
+const SYMBOL_SKIP_NAMES: string[] = [
+  'if', 'for', 'while', 'switch', 'return', 'else', 'do', 'catch', 'sizeof',
+  'typeof', 'new', 'delete', 'throw', 'case', 'break', 'continue', 'module',
+  'function', 'task', 'class', 'struct', 'enum', 'interface'
+];
+
+function skipSymbolName(name: string): boolean {
+  const low: string = name.toLowerCase();
+  for (const s of SYMBOL_SKIP_NAMES) {
+    if (low === s) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function symbolFileOk(path: string): boolean {
+  const dot: number = path.lastIndexOf('.');
+  const ext: string = dot >= 0 ? path.substring(dot + 1).toLowerCase() : '';
+  switch (ext) {
+    case 'v': case 'sv': case 'svh': case 'vh': case 'vhd': case 'vhdl':
+    case 'c': case 'h': case 'cc': case 'cpp': case 'cxx': case 'hpp': case 'hh':
+    case 'java': case 'kt': case 'kts': case 'scala': case 'cs': case 'go':
+    case 'rs': case 'py': case 'pyi': case 'js': case 'jsx': case 'ts': case 'tsx':
+    case 'mjs': case 'cjs': case 'tcl': case 'sh': case 'bash': case 'zsh':
+    case 'rb': case 'lua': case 'pl': case 'pm': case 'php': case 'swift':
+    case 'm': case 'mm': case 'sql': case 'mk': case 'cmake':
+      return true;
+    default:
+      break;
+  }
+  const base: string = baseName(path).toLowerCase();
+  return base === 'makefile' || base === 'cmakelists.txt' || base.indexOf('makefile') === 0;
+}
+
+function isMakeLike(path: string): boolean {
+  const base: string = baseName(path).toLowerCase();
+  return base.endsWith('.mk') || base.indexOf('makefile') >= 0;
+}
+
+export function buildSymbolIndex(files: string[], root: string, limit: number): QuickSymbol[] {
+  const out: QuickSymbol[] = [];
+  const dec: util.TextDecoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
+  let scanned: number = 0;
+  for (const full of files) {
+    if (out.length >= limit || scanned >= 3000) {
+      break;
+    }
+    if (!symbolFileOk(full)) {
+      continue;
+    }
+    scanned += 1;
+    let r: LocalRead;
+    try {
+      r = readFile(full, 512 * 1024);
+    } catch (e) {
+      continue;
+    }
+    let text: string = '';
+    try {
+      text = dec.decodeToString(r.data);
+    } catch (e) {
+      continue;
+    }
+    if (binaryLike(text)) {
+      continue;
+    }
+    const rel: string = relToRoot(root, full);
+    const makeLike: boolean = isMakeLike(full);
+    const lines: string[] = text.split('\n');
+    for (let i: number = 0; i < lines.length; i++) {
+      if (out.length >= limit) {
+        break;
+      }
+      let line: string = lines[i];
+      if (line.length > 400) {
+        line = line.substring(0, 400);
+      }
+      if (makeLike) {
+        const mt: RegExpMatchArray | null = line.match(new RegExp('^([A-Za-z0-9_./-]+)\\s*:(?!=)'));
+        if (mt !== null && mt[1].length > 0) {
+          const s: QuickSymbol = new QuickSymbol();
+          s.path = full;
+          s.rel = rel;
+          s.name = mt[1];
+          s.kind = 'target';
+          s.line = i + 1;
+          out.push(s);
+          continue;
+        }
+      }
+      for (const rule of SYMBOL_RULES) {
+        const m: RegExpExecArray | null = rule.re.exec(line);
+        if (m === null || m.length < 2) {
+          continue;
+        }
+        const name: string = m[1].trim();
+        if (name.length === 0 || skipSymbolName(name)) {
+          continue;
+        }
+        const s: QuickSymbol = new QuickSymbol();
+        s.path = full;
+        s.rel = rel;
+        s.name = name;
+        s.kind = rule.kind;
+        s.line = i + 1;
+        out.push(s);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+export function searchSymbols(symbols: QuickSymbol[], query: string, limit: number): QuickItem[] {
+  const q: string = query.trim();
+  const scored: QuickItem[] = [];
+  for (const sym of symbols) {
+    let score: number = 0;
+    if (q.length > 0) {
+      score = fuzzyScore(sym.name, q);
+      if (score < 0) {
+        score = fuzzyScore(sym.kind + ' ' + sym.name, q);
+      }
+      if (score < 0) {
+        score = fuzzyScore(sym.rel + ':' + sym.name, q) - 10;
+      }
+      if (score < 0) {
+        continue;
+      }
+    }
+    const it: QuickItem = new QuickItem();
+    it.kind = 'symbol';
+    it.title = sym.name;
+    it.subtitle = sym.kind + ' · ' + sym.rel + ':' + sym.line.toString();
+    it.path = sym.path;
+    it.line = sym.line;
+    it.score = score;
+    scored.push(it);
+  }
+  scored.sort((a: QuickItem, b: QuickItem): number => {
+    if (b.score !== a.score) {
+      return b.score - a.score;
+    }
+    if (a.title.length !== b.title.length) {
+      return a.title.length - b.title.length;
+    }
+    if (a.subtitle < b.subtitle) {
+      return -1;
+    }
+    return a.subtitle > b.subtitle ? 1 : 0;
+  });
+  return scored.slice(0, limit);
 }
 
 function splitPatterns(s: string): string[] {
