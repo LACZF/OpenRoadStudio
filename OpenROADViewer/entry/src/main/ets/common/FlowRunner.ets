@@ -2,7 +2,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import orpty from 'liborpty.so';
-import { ensureTermAssets } from './TermAssets';
+import { ensureTermAssets, termBinRoot } from './TermAssets';
 import { sandboxHome, exists, makeDir, joinPath, writeFile } from './LocalFs';
 import {
   orfsPdkRoot, orfsRuntimeRoot, ensureRuntime, ensurePdks
@@ -227,9 +227,13 @@ export class FlowRunner {
     const pdkDir: string = projectPdkDir(p);
     const home: string | undefined = AppStorage.get<string>('shellHome');
     const homeDir: string = home !== undefined && home.length > 0 ? home : sandboxHome();
-    const path: string = rt + '/bin:/system/bin:/usr/bin:/bin';
+    const termRoot: string = termBinRoot();
+    const path: string = rt + '/bin'
+      + (termRoot.length > 0 ? ':' + termRoot + '/bin' : '')
+      + ':/system/bin:/usr/bin:/bin';
     return 'export PATH=' + quoteArg(path)
-      + '; export LD_LIBRARY_PATH=' + quoteArg(rt + '/lib')
+      + '; export LD_LIBRARY_PATH=' + quoteArg(rt + '/lib'
+        + (termRoot.length > 0 ? ':' + termRoot + '/lib' : ''))
       + '; export PYTHONHOME=' + quoteArg(rt + '/python')
       + '; export PYTHONPATH=' + quoteArg(rt + '/python/lib/python3.15:' + rt + '/python/lib/python3.15/site-packages')
       + '; export HOME=' + quoteArg(homeDir)
@@ -246,6 +250,10 @@ export class FlowRunner {
       + '; export YOSYS_EXE=' + quoteArg(rt + '/bin/yosys')
       + '; export PYTHON_EXE=' + quoteArg(rt + '/bin/python3')
       + '; export SHELL=' + quoteArg(rt + '/bin/bash')
+      + (termRoot.length > 0
+        ? '; export GIT_EXEC_PATH=' + quoteArg(termRoot + '/libexec/git-core')
+          + '; export GIT_TEMPLATE_DIR=' + quoteArg(termRoot + '/share/git-core/templates')
+        : '')
       + '; export QT_QPA_PLATFORM=offscreen'
       + '; export QT_PLUGIN_PATH=' + quoteArg(rt + '/plugins')
       + '; export QT_QPA_PLATFORM_PLUGIN_PATH=' + quoteArg(rt + '/plugins/platforms')

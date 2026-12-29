@@ -239,12 +239,48 @@ export function removePath(path: string, dir: boolean): void {
   try {
     const real: string = realPath(path);
     if (dir) {
+      let entries: LocalEntry[] = [];
+      try {
+        entries = listDir(real);
+      } catch (e) {
+        entries = [];
+      }
+      for (const e of entries) {
+        removePath(joinPath(real, e.name), e.kind === EntryKind.DIR);
+      }
       fileIo.rmdirSync(real);
     } else {
       fileIo.unlinkSync(real);
     }
   } catch (e) {
     throw fail(e, 'cannot remove this path');
+  }
+}
+
+export function renamePath(path: string, newPath: string): void {
+  try {
+    fileIo.renameSync(realPath(path), realPath(newPath));
+  } catch (e) {
+    throw fail(e, 'cannot rename this path');
+  }
+}
+
+export function copyPath(src: string, dst: string): void {
+  const kind: number = pathKind(src);
+  if (kind < 0) {
+    throw new LocalError(-2, 'no such file or directory');
+  }
+  try {
+    if (kind === EntryKind.DIR) {
+      makeDir(dst);
+      for (const e of listDir(src)) {
+        copyPath(joinPath(src, e.name), joinPath(dst, e.name));
+      }
+    } else {
+      fileIo.copyFileSync(realPath(src), realPath(dst));
+    }
+  } catch (e) {
+    throw fail(e, 'cannot copy this path');
   }
 }
 

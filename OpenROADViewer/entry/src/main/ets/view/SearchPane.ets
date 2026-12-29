@@ -140,6 +140,52 @@ function collectDirPaths(node: DirNode, out: string[]): void {
   }
 }
 
+function fileExt(name: string): string {
+  const dot: number = name.lastIndexOf('.');
+  if (dot <= 0 || dot >= name.length - 1) {
+    return '';
+  }
+  return name.substring(dot + 1).toLowerCase();
+}
+
+function fileGlyph(name: string): string {
+  const ext: string = fileExt(name);
+  switch (ext) {
+    case 'ets': return 'E';
+    case 'ts': case 'tsx': return 'TS';
+    case 'js': case 'jsx': return 'JS';
+    case 'json': return '{}';
+    case 'md': return 'M';
+    case 'c': case 'h': return 'C';
+    case 'cc': case 'cpp': case 'cxx': case 'hpp': return 'C+';
+    case 'py': return 'PY';
+    case 'v': case 'sv': case 'svh': return 'V';
+    case 'sh': case 'zsh': return 'SH';
+    case 'makefile': case 'mk': return 'MK';
+    case 'html': case 'xml': return '<>';
+    case 'css': return 'CS';
+    default: return ext.length > 0 ? ext.substring(0, 2).toUpperCase() : '-';
+  }
+}
+
+function fileGlyphColor(name: string): string {
+  const ext: string = fileExt(name);
+  switch (ext) {
+    case 'ets': return '#4EC9B0';
+    case 'ts': case 'tsx': return '#3178C6';
+    case 'js': case 'jsx': return '#E8C547';
+    case 'json': return '#CBCB41';
+    case 'md': return '#4EA1E0';
+    case 'c': case 'h': case 'cc': case 'cpp': case 'cxx': case 'hpp': return '#6295CB';
+    case 'py': return '#4B8BBE';
+    case 'v': case 'sv': case 'svh': return '#22AD85';
+    case 'sh': case 'zsh': return '#89E051';
+    case 'makefile': case 'mk': return '#6A9955';
+    case 'html': case 'xml': case 'css': return '#E34C26';
+    default: return '#9A9A9A';
+  }
+}
+
 function hasKey(list: string[], key: string): boolean {
   for (const item of list) {
     if (item === key) {
@@ -169,6 +215,7 @@ export struct SearchPane {
   @State useRegex: boolean = false;
   @State preserveCase: boolean = false;
   @State fileMode: boolean = false;
+  @State useExcludeSettings: boolean = true;
   @State showReplace: boolean = true;
   @State showDetails: boolean = false;
   @State treeView: boolean = false;
@@ -280,7 +327,24 @@ export struct SearchPane {
     o.include = this.include;
     o.exclude = this.exclude;
     o.subdir = this.subdir;
+    o.useExcludeSettings = this.useExcludeSettings;
     return o;
+  }
+
+  private resultSummary(): string {
+    if (this.searching) {
+      return 'Searching...';
+    }
+    if (this.state.length > 0) {
+      return this.state;
+    }
+    if (this.hits.length === 0) {
+      return '';
+    }
+    const files: number = this.groups.length;
+    const results: number = this.hits.length;
+    return results.toString() + (results === 1 ? ' result in ' : ' results in ')
+      + files.toString() + (files === 1 ? ' file' : ' files');
   }
 
   private clearResults(): void {
@@ -343,9 +407,7 @@ export struct SearchPane {
         this.collapsedDirs = [];
         this.selectedKey = '';
         this.rows = this.buildRows();
-        this.state = res.hits.length === 0
-          ? 'No results in ' + root
-          : res.hits.length.toString() + ' result(s)';
+        this.state = res.hits.length === 0 ? 'No results found' : '';
       }
       this.searching = false;
     }).catch((e: Object) => {
@@ -650,15 +712,19 @@ export struct SearchPane {
       })
   }
 
-  @Builder ViewTab(label: string, tree: boolean, action: () => void) {
-    Text(label).fontFamily(this.uiFontFamily)
-      .fontSize(10)
-      .fontWeight(this.treeView === tree ? FontWeight.Bold : FontWeight.Normal)
-      .fontColor(this.treeView === tree ? '#FFFFFF' : '#A8A8A8')
-      .backgroundColor(this.treeView === tree ? '#0E639C' : '#3A3A3A')
-      .padding({ left: 7, right: 7, top: 2, bottom: 2 })
-      .borderRadius(2)
-      .margin({ left: 3 })
+  @Builder ViewIconButton(glyph: string, active: boolean, tip: string, action: () => void) {
+    Text(glyph).fontFamily(this.uiFontFamily)
+      .fontSize(15)
+      .fontColor(active ? '#FFFFFF' : '#A0A0A0')
+      .width(24)
+      .height(22)
+      .textAlign(TextAlign.Center)
+      .borderRadius(3)
+      .backgroundColor(this.hoverIcon === tip ? '#3C3C3C' : '#00000000')
+      .margin({ left: 2 })
+      .onHover((isHover: boolean) => {
+        this.hoverIcon = isHover ? tip : (this.hoverIcon === tip ? '' : this.hoverIcon);
+      })
       .onClick(action)
   }
 
@@ -877,62 +943,57 @@ export struct SearchPane {
       .padding({ left: 6, right: 8, top: 2, bottom: 2 })
 
       if (this.showDetails) {
-        Row() {
-          Text('Mode:').fontFamily(this.uiFontFamily).fontSize(10).fontColor('#8A8A8A').margin({ left: 8, right: 4 })
-          Text('Text').fontFamily(this.uiFontFamily)
-            .fontSize(10)
-            .fontColor(!this.fileMode ? '#FFFFFF' : '#B0B0B0')
-            .backgroundColor(!this.fileMode ? '#0E639C' : '#3C3C3C')
-            .padding({ left: 7, right: 7, top: 3, bottom: 3 })
-            .borderRadius(2)
-            .margin({ right: 4 })
-            .onClick(() => {
-              this.fileMode = false;
-              this.schedule();
-            })
-          Text('Files').fontFamily(this.uiFontFamily)
-            .fontSize(10)
-            .fontColor(this.fileMode ? '#FFFFFF' : '#B0B0B0')
-            .backgroundColor(this.fileMode ? '#0E639C' : '#3C3C3C')
-            .padding({ left: 7, right: 7, top: 3, bottom: 3 })
-            .borderRadius(2)
-            .onClick(() => {
-              this.fileMode = true;
-              this.schedule();
-            })
-        }
-        .width('100%')
-        .margin({ bottom: 4 })
-        this.FilterInput('include (e.g. *.ets)', this.include, (v: string) => {
+        this.FilterInput('e.g. *.ts, src/**/include', this.include, (v: string) => {
           this.include = v;
           this.schedule();
         })
-        this.FilterInput('exclude (e.g. build/**)', this.exclude, (v: string) => {
+        this.FilterInput('e.g. *.ts, src/**/exclude', this.exclude, (v: string) => {
           this.exclude = v;
           this.schedule();
         })
-        this.FilterInput('directory (e.g. ohos)', this.subdir, (v: string) => {
-          this.subdir = v;
+        Row() {
+          Stack() {
+            if (this.useExcludeSettings) {
+              Text('\u2713').fontFamily(this.uiFontFamily)
+                .fontSize(11)
+                .fontColor('#FFFFFF')
+            }
+          }
+          .width(15)
+          .height(15)
+          .backgroundColor(this.useExcludeSettings ? '#007ACC' : '#3C3C3C')
+          .border({ width: 1, color: this.useExcludeSettings ? '#007ACC' : '#5A5A5A' })
+          .borderRadius(2)
+          Text('Use Exclude Settings and Ignore Files').fontFamily(this.uiFontFamily)
+            .fontSize(11)
+            .fontColor('#D0D0D0')
+            .margin({ left: 7 })
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .padding({ left: 6, right: 8, top: 2, bottom: 5 })
+        .onClick(() => {
+          this.useExcludeSettings = !this.useExcludeSettings;
           this.schedule();
         })
       }
 
       Row() {
-        Text(this.state).fontFamily(this.uiFontFamily)
+        Text(this.resultSummary()).fontFamily(this.uiFontFamily)
           .fontSize(10)
-          .fontColor('#858585')
+          .fontColor('#8A8A8A')
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        this.ViewTab('Files', false, () => {
+        this.ViewIconButton('\u2630', !this.treeView, 'listview', () => {
           this.setTreeView(false);
         })
-        this.ViewTab('Tree', true, () => {
+        this.ViewIconButton('\u2637', this.treeView, 'treeview', () => {
           this.setTreeView(true);
         })
       }
       .width('100%')
-      .padding({ left: 10, right: 8, top: 2, bottom: 4 })
+      .padding({ left: 10, right: 6, top: 1, bottom: 3 })
 
       List() {
         ForEach(this.rows, (row: ResultRow) => {
@@ -969,7 +1030,13 @@ export struct SearchPane {
                 Text(this.isCollapsed(row.groupPath) ? '\u25B8' : '\u25BE').fontFamily(this.uiFontFamily)
                   .fontSize(15)
                   .fontColor('#A8A8A8')
-                  .width(20)
+                  .width(18)
+                  .textAlign(TextAlign.Center)
+                Text(fileGlyph(row.name)).fontFamily('monospace')
+                  .fontSize(8)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(fileGlyphColor(row.name))
+                  .width(18)
                   .textAlign(TextAlign.Center)
                 Text(row.name).fontFamily(this.uiFontFamily)
                   .fontSize(12)
@@ -1004,7 +1071,7 @@ export struct SearchPane {
                 if (row.line > 0) {
                   Text(row.line.toString()).fontFamily(this.uiFontFamily)
                     .fontSize(10)
-                    .fontColor('#707070')
+                    .fontColor('#6A8CAF')
                     .width(30)
                     .textAlign(TextAlign.End)
                     .margin({ right: 6 })

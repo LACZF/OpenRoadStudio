@@ -36,7 +36,24 @@ struct Pty {
     int master = -1;
     pid_t pid = -1;
     int status = kRunning;
+    std::string pending;
 };
+
+// Try to drain queued input without blocking the ArkTS UI thread.
+void flushPending(Pty &pty)
+{
+    while (!pty.pending.empty()) {
+        const ssize_t n = write(pty.master, pty.pending.data(), pty.pending.size());
+        if (n > 0) {
+            pty.pending.erase(0, size_t(n));
+            continue;
+        }
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        break;
+    }
+}
 
 std::mutex g_lock;
 std::map<int, Pty> g_ptys;
@@ -322,6 +339,7 @@ napi_value Read(napi_env env, napi_callback_info info)
         if (it == g_ptys.end()) {
             return nullValue;
         }
+        flushPending(it->second);
         fd = it->second.master;
     }
     uint8_t buf[16384];
@@ -351,28 +369,17 @@ napi_value Write(napi_env env, napi_callback_info info)
         || !getBytes(env, argv[1], &data, &len)) {
         return nullptr;
     }
-    int fd = -1;
     {
         std::lock_guard<std::mutex> lock(g_lock);
         auto it = g_ptys.find(handle);
         if (it == g_ptys.end()) {
             return nullptr;
         }
-        fd = it->second.master;
-    }
-    size_t written = 0;
-    while (written < len) {
-        const ssize_t n = write(fd, data + written, len - written);
-        if (n <= 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            break;
-        }
-        written += size_t(n);
+        it->second.pending.append(reinterpret_cast<const char *>(data), len);
+        flushPending(it->second);
     }
     napi_value out = nullptr;
-    napi_create_int32(env, int32_t(written), &out);
+    napi_create_int32(env, int32_t(len), &out);
     return out;
 }
 
@@ -496,26 +503,19 @@ napi_value Chmod(napi_env env, napi_callback_info info)
 // run(cwd, argsBlob, binRoot, home, timeoutMs) -> ArrayBuffer
 // Header: i32 status, u32 stdoutLen, u32 stderrLen; then stdout, stderr.
 // argsBlob is the argument list joined with '\n'.
-napi_value Run(napi_env env, napi_callback_info info)
-{
-    size_t argc = 5;
-    napi_value argv[5];
-    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
-    napi_value nullValue = nullptr;
-    napi_get_null(env, &nullValue);
-    int32_t timeoutMs = 15000;
-    if (argc < 5 || napi_get_value_int32(env, argv[4], &timeoutMs) != napi_ok) {
-        timeoutMs = 15000;
-    }
-    if (argc < 3) {
-        return nullValue;
-    }
-    const std::string cwd = getString(env, argv[0]);
-    const std::string argsBlob = getString(env, argv[1]);
-    const std::string binRoot = getString(env, argv[2]);
-    const std::string home = argc >= 4 ? getString(env, argv[3]) : std::string();
-    const std::string gitPath = binRoot + "/bin/git";
+struct GitRunOutcome {
+    bool ok = false;
+    int code = -1;
+    std::string out;
+    std::string err;
+};
 
+GitRunOutcome runGitProcess(const std::string &cwd, const std::string &argsBlob,
+                            const std::string &binRoot, const std::string &home,
+                            int32_t timeoutMs)
+{
+    GitRunOutcome res;
+    const std::string gitPath = binRoot + "/bin/git";
     std::vector<std::string> argStore;
     argStore.push_back("git");
     size_t start = 0;
@@ -554,12 +554,12 @@ napi_value Run(napi_env env, napi_callback_info info)
     int outPipe[2] = {-1, -1};
     int errPipe[2] = {-1, -1};
     if (pipe(outPipe) != 0) {
-        return nullValue;
+        return res;
     }
     if (pipe(errPipe) != 0) {
         close(outPipe[0]);
         close(outPipe[1]);
-        return nullValue;
+        return res;
     }
     int devNull = open("/dev/null", O_RDONLY);
     pid_t pid = fork();
@@ -569,7 +569,7 @@ napi_value Run(napi_env env, napi_callback_info info)
         close(errPipe[0]);
         close(errPipe[1]);
         if (devNull >= 0) close(devNull);
-        return nullValue;
+        return res;
     }
     if (pid == 0) {
         if (devNull >= 0) {
@@ -602,8 +602,6 @@ napi_value Run(napi_env env, napi_callback_info info)
     setNonBlocking(outPipe[0]);
     setNonBlocking(errPipe[0]);
 
-    std::string outData;
-    std::string errData;
     constexpr size_t kCap = 2 * 1024 * 1024;
     bool outOpen = true;
     bool errOpen = true;
@@ -636,7 +634,7 @@ napi_value Run(napi_env env, napi_callback_info info)
                 char buf[8192];
                 ssize_t n = read(fd, buf, sizeof(buf));
                 if (n > 0) {
-                    std::string &dst = isOut ? outData : errData;
+                    std::string &dst = isOut ? res.out : res.err;
                     if (dst.size() < kCap) {
                         dst.append(buf, size_t(n) > kCap - dst.size()
                             ? kCap - dst.size() : size_t(n));
@@ -685,10 +683,19 @@ napi_value Run(napi_env env, napi_callback_info info)
     if (code != 0) {
         OH_LOG_Print(LOG_APP, LOG_WARN, 0, kTAG,
             "run failed code=%{public}d errno=%{public}d stderr=%{public}s",
-            code, waitErr, errData.c_str());
+            code, waitErr, res.err.c_str());
     }
-    const uint32_t outLen = uint32_t(outData.size());
-    const uint32_t errLen = uint32_t(errData.size());
+    res.ok = true;
+    res.code = code;
+    return res;
+}
+
+napi_value makeRunResult(napi_env env, const GitRunOutcome &res)
+{
+    napi_value nullValue = nullptr;
+    napi_get_null(env, &nullValue);
+    const uint32_t outLen = uint32_t(res.out.size());
+    const uint32_t errLen = uint32_t(res.err.size());
     const uint32_t total = 12 + outLen + errLen;
     void *raw = nullptr;
     napi_value out = nullptr;
@@ -696,13 +703,112 @@ napi_value Run(napi_env env, napi_callback_info info)
         return nullValue;
     }
     uint8_t *p = static_cast<uint8_t *>(raw);
-    int32_t codeLE = code;
+    int32_t codeLE = res.code;
     memcpy(p, &codeLE, 4);
     memcpy(p + 4, &outLen, 4);
     memcpy(p + 8, &errLen, 4);
-    if (outLen > 0) memcpy(p + 12, outData.data(), outLen);
-    if (errLen > 0) memcpy(p + 12 + outLen, errData.data(), errLen);
+    if (outLen > 0) memcpy(p + 12, res.out.data(), outLen);
+    if (errLen > 0) memcpy(p + 12 + outLen, res.err.data(), errLen);
     return out;
+}
+
+napi_value Run(napi_env env, napi_callback_info info)
+{
+    size_t argc = 5;
+    napi_value argv[5];
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    napi_value nullValue = nullptr;
+    napi_get_null(env, &nullValue);
+    int32_t timeoutMs = 15000;
+    if (argc < 5 || napi_get_value_int32(env, argv[4], &timeoutMs) != napi_ok) {
+        timeoutMs = 15000;
+    }
+    if (argc < 3) {
+        return nullValue;
+    }
+    const std::string cwd = getString(env, argv[0]);
+    const std::string argsBlob = getString(env, argv[1]);
+    const std::string binRoot = getString(env, argv[2]);
+    const std::string home = argc >= 4 ? getString(env, argv[3]) : std::string();
+    const GitRunOutcome res = runGitProcess(cwd, argsBlob, binRoot, home, timeoutMs);
+    if (!res.ok) {
+        return nullValue;
+    }
+    return makeRunResult(env, res);
+}
+
+struct RunAsyncData {
+    napi_env env = nullptr;
+    napi_deferred deferred = nullptr;
+    napi_async_work work = nullptr;
+    std::string cwd;
+    std::string argsBlob;
+    std::string binRoot;
+    std::string home;
+    int32_t timeoutMs = 15000;
+    GitRunOutcome res;
+};
+
+void RunAsyncExecute(napi_env env, void *data)
+{
+    (void)env;
+    RunAsyncData *ctx = static_cast<RunAsyncData *>(data);
+    ctx->res = runGitProcess(ctx->cwd, ctx->argsBlob, ctx->binRoot, ctx->home,
+                             ctx->timeoutMs);
+}
+
+void RunAsyncComplete(napi_env env, napi_status status, void *data)
+{
+    RunAsyncData *ctx = static_cast<RunAsyncData *>(data);
+    napi_value nullValue = nullptr;
+    napi_get_null(env, &nullValue);
+    napi_value result = nullValue;
+    if (status == napi_ok && ctx->res.ok) {
+        result = makeRunResult(env, ctx->res);
+    }
+    napi_resolve_deferred(env, ctx->deferred, result);
+    napi_delete_async_work(env, ctx->work);
+    delete ctx;
+}
+
+// runAsync(cwd, argsBlob, binRoot, home, timeoutMs) -> Promise<ArrayBuffer | null>
+napi_value RunAsync(napi_env env, napi_callback_info info)
+{
+    size_t argc = 5;
+    napi_value argv[5];
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    int32_t timeoutMs = 15000;
+    if (argc < 5 || napi_get_value_int32(env, argv[4], &timeoutMs) != napi_ok) {
+        timeoutMs = 15000;
+    }
+    RunAsyncData *ctx = new RunAsyncData();
+    ctx->env = env;
+    ctx->timeoutMs = timeoutMs;
+    if (argc >= 3) {
+        ctx->cwd = getString(env, argv[0]);
+        ctx->argsBlob = getString(env, argv[1]);
+        ctx->binRoot = getString(env, argv[2]);
+        ctx->home = argc >= 4 ? getString(env, argv[3]) : std::string();
+    }
+    napi_value promise = nullptr;
+    if (napi_create_promise(env, &ctx->deferred, &promise) != napi_ok) {
+        delete ctx;
+        napi_value nullValue = nullptr;
+        napi_get_null(env, &nullValue);
+        return nullValue;
+    }
+    napi_value name = nullptr;
+    napi_create_string_utf8(env, "orpty.runAsync", NAPI_AUTO_LENGTH, &name);
+    if (napi_create_async_work(env, nullptr, name, RunAsyncExecute, RunAsyncComplete,
+                               ctx, &ctx->work) != napi_ok) {
+        napi_reject_deferred(env, ctx->deferred, promise);
+        delete ctx;
+        napi_value nullValue = nullptr;
+        napi_get_null(env, &nullValue);
+        return nullValue;
+    }
+    napi_queue_async_work(env, ctx->work);
+    return promise;
 }
 
 napi_value Init(napi_env env, napi_value exports)
@@ -711,6 +817,7 @@ napi_value Init(napi_env env, napi_value exports)
         {"open", nullptr, Open, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"chmod", nullptr, Chmod, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"run", nullptr, Run, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"runAsync", nullptr, RunAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"read", nullptr, Read, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"write", nullptr, Write, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"resize", nullptr, Resize, nullptr, nullptr, nullptr, napi_default, nullptr},

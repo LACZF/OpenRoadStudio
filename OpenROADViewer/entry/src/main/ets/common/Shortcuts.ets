@@ -21,6 +21,7 @@ export class ShortcutDef {
 
 const DEFAULT_TEXT: string =
   'newFile=Ctrl+N\n'
+  + 'newWindow=Ctrl+Shift+N\n'
   + 'newTextFile=\n'
   + 'newTerminal=Ctrl+Shift+`\n'
   + 'closeTab=Ctrl+W\n'
@@ -58,6 +59,7 @@ const DEFAULT_TEXT: string =
 
 const LABELS: string[] = [
   'newFile|New File|Ctrl+N',
+  'newWindow|New Window|Ctrl+Shift+N',
   'newTextFile|New Text File|',
   'newTerminal|New terminal|Ctrl+Shift+`',
   'closeTab|Close active tab|Ctrl+W',

@@ -4,7 +4,8 @@ import { webview } from '@kit.ArkWeb';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { GitApi } from '../common/GitProtocol';
 import { encodeUtf8 } from '../common/HostProtocol';
-import { LocalError, LocalRead, joinPath, readFile, writeFile } from '../common/LocalFs';
+import { LocalError, LocalRead, joinPath, listDir, LocalEntry, pathKind, readFile, writeFile } from '../common/LocalFs';
+import { EntryKind } from '../common/HostProtocol';
 
 const TAG: string = 'ORStudio';
 const MAX_SIDE: number = 2 * 1024 * 1024;
@@ -49,13 +50,15 @@ class DiffSides {
   right: string = '';
   leftLabel: string = '';
   rightLabel: string = '';
-  canWriteRight: boolean = false;
+  canEditRight: boolean = false;
 }
 
 class DiffBridge {
   ready: () => void = () => {};
   sync: (text: string, changedRight: boolean) => void
     = (text: string, changedRight: boolean) => {};
+  stats: (total: number, index: number) => void
+    = (total: number, index: number) => {};
 
   onReady(): void {
     this.ready();
@@ -64,32 +67,37 @@ class DiffBridge {
   onSync(text: string, changedRight: boolean): void {
     this.sync(text, changedRight);
   }
+
+  onStats(total: number, index: number): void {
+    this.stats(total, index);
+  }
 }
 
-// Side-by-side file comparison.  The two versions are rendered in one aligned
-// scroll area so rows and line numbers line up, and each difference block has
-// arrow buttons that copy that block to the other side.
 @Component
 export struct DiffPane {
   @StorageLink('uiFontFamily') uiFontFamily: string = 'HarmonyOS Sans';
+  @StorageLink('saveTick') @Watch('onSaveTick') saveTick: number = 0;
+  @StorageLink('diffActionTick') @Watch('onDiffAction') diffActionTick: number = 0;
   @Prop @Watch('onChanged') repo: string = '';
   @Prop @Watch('onChanged') commit: string = '';
   @Prop @Watch('onChanged') file: string = '';
   @Prop title: string = 'Diff';
   onSaved: (path: string) => void = (path: string) => {};
+  onDirty: (dirty: boolean) => void = (dirty: boolean) => {};
 
   @State sidesReady: boolean = false;
   @State webReady: boolean = false;
   @State problem: string = '';
   @State state: string = '';
   @State savedHint: string = '';
+  @State dirty: boolean = false;
+  @State editable: boolean = false;
+  @State changeCount: number = 0;
+  @State changeIndex: number = 0;
 
   private leftText: string = '';
   private rightText: string = '';
-  private leftLabel: string = 'Original';
-  private rightLabel: string = 'Modified';
   private fileMode: string = 'text/plain';
-  private canWriteRight: boolean = false;
   private gen: number = 0;
   private hintTimer: number = -1;
   private bridge: DiffBridge = new DiffBridge();
@@ -102,6 +110,11 @@ export struct DiffPane {
     this.bridge.sync = (text: string, changedRight: boolean) => {
       this.handleSync(text, changedRight);
     };
+    this.bridge.stats = (total: number, index: number) => {
+      this.changeCount = total;
+      this.changeIndex = index;
+      AppStorage.setOrCreate('diffStats', total > 0 ? (index + 1).toString() + '/' + total.toString() : '');
+    };
     this.load();
   }
 
@@ -110,10 +123,25 @@ export struct DiffPane {
       clearTimeout(this.hintTimer);
       this.hintTimer = -1;
     }
+    AppStorage.setOrCreate('diffStats', '');
   }
 
   onChanged(): void {
     this.load();
+  }
+
+  private clearDirty(): void {
+    if (this.dirty) {
+      this.dirty = false;
+      this.onDirty(false);
+    }
+  }
+
+  private setDirty(dirty: boolean): void {
+    if (this.dirty !== dirty) {
+      this.dirty = dirty;
+      this.onDirty(dirty);
+    }
   }
 
   private readWorking(): string {
@@ -125,36 +153,81 @@ export struct DiffPane {
     }
   }
 
+  private directoryListing(fullPath: string): string {
+    const lines: string[] = [];
+    try {
+      const entries: LocalEntry[] = listDir(fullPath);
+      for (const e of entries) {
+        if (e.name === '.git') {
+          continue;
+        }
+        lines.push(e.name + (e.kind === EntryKind.DIR ? '/' : ''));
+        if (lines.length >= 2000) {
+          break;
+        }
+      }
+    } catch (e) {
+      // no listing
+    }
+    lines.sort();
+    return lines.join('\n');
+  }
+
   private async resolveSides(): Promise<DiffSides> {
     const s: DiffSides = new DiffSides();
     if (this.commit === GitApi.INDEX) {
       s.leftLabel = 'HEAD';
       s.rightLabel = 'Index';
-      s.canWriteRight = true;
+      s.canEditRight = false;
       s.left = await GitApi.showFile(this.repo, 'HEAD', this.file);
       s.right = await GitApi.showIndexFile(this.repo, this.file);
+      if (s.right.length === 0) {
+        s.right = this.readWorking();
+      }
+      if (s.left.length === 0) {
+        s.leftLabel = 'Empty';
+      }
     } else if (this.commit === GitApi.WORKTREE) {
       s.leftLabel = 'Index';
       s.rightLabel = 'Working Tree';
-      s.canWriteRight = true;
+      s.canEditRight = true;
       s.left = await GitApi.showIndexFile(this.repo, this.file);
       if (s.left.length === 0) {
         s.left = await GitApi.showFile(this.repo, 'HEAD', this.file);
       }
       s.right = this.readWorking();
+      if (s.left.length === 0) {
+        s.leftLabel = 'Empty';
+      }
     } else if (this.commit === GitApi.UNTRACKED) {
       s.leftLabel = 'Empty';
       s.rightLabel = 'Working Tree';
-      s.canWriteRight = true;
-      s.left = '';
-      s.right = this.readWorking();
+      const fullPath: string = joinPath(this.repo, this.file);
+      const kind: number = pathKind(fullPath);
+      if (kind === EntryKind.DIR || this.file.endsWith('/')) {
+        // An untracked nested repository is reported by git as a directory
+        // entry.  Show its contents instead of an empty "No changes" diff.
+        s.canEditRight = false;
+        s.left = '';
+        s.right = this.directoryListing(fullPath);
+      } else {
+        s.canEditRight = true;
+        s.left = '';
+        s.right = this.readWorking();
+      }
     } else {
       const parent: string = await GitApi.parentOf(this.repo, this.commit);
       s.leftLabel = parent.length > 0 ? parent.substring(0, 8) : 'Empty';
       s.rightLabel = this.commit.substring(0, 8);
-      s.canWriteRight = false;
+      s.canEditRight = false;
       s.left = parent.length > 0 ? await GitApi.showFile(this.repo, parent, this.file) : '';
       s.right = await GitApi.showFile(this.repo, this.commit, this.file);
+      if (s.left.length === 0) {
+        s.leftLabel = 'Empty';
+      }
+      if (s.right.length === 0 && parent.length === 0) {
+        s.right = this.readWorking();
+      }
     }
     return s;
   }
@@ -166,6 +239,10 @@ export struct DiffPane {
     this.problem = '';
     this.state = 'loading diff...';
     this.savedHint = '';
+    AppStorage.setOrCreate('diffStats', '');
+    this.clearDirty();
+    this.changeCount = 0;
+    this.changeIndex = 0;
     if (this.repo.length === 0 || this.commit.length === 0 || this.file.length === 0) {
       this.state = '';
       this.problem = 'no diff to show';
@@ -177,9 +254,7 @@ export struct DiffPane {
       }
       this.leftText = sides.left;
       this.rightText = sides.right;
-      this.leftLabel = sides.leftLabel;
-      this.rightLabel = sides.rightLabel;
-      this.canWriteRight = sides.canWriteRight;
+      this.editable = sides.canEditRight;
       this.fileMode = modeFor(this.file);
       this.sidesReady = true;
       this.state = '';
@@ -198,13 +273,15 @@ export struct DiffPane {
     if (!this.webReady || !this.sidesReady) {
       return;
     }
+    this.clearDirty();
     const script: string = 'setDiff('
       + JSON.stringify(this.leftText) + ','
       + JSON.stringify(this.rightText) + ','
       + JSON.stringify(this.fileMode) + ','
-      + JSON.stringify(this.leftLabel) + ','
-      + JSON.stringify(this.rightLabel) + ','
-      + JSON.stringify(this.file) + ')';
+      + JSON.stringify('') + ','
+      + JSON.stringify('') + ','
+      + JSON.stringify(this.file) + ','
+      + (this.editable ? 'true' : 'false') + ')';
     try {
       this.controller.runJavaScript(script, (err: BusinessError, result: string) => {
         if (err !== undefined) {
@@ -221,28 +298,139 @@ export struct DiffPane {
       return;
     }
     this.rightText = text;
-    if (!this.canWriteRight) {
-      return;
+    if (this.editable) {
+      this.setDirty(true);
+    }
+  }
+
+  private showHint(text: string): void {
+    this.savedHint = text;
+    if (this.hintTimer >= 0) {
+      clearTimeout(this.hintTimer);
+    }
+    this.hintTimer = setTimeout(() => {
+      this.savedHint = '';
+      this.hintTimer = -1;
+    }, 1600);
+  }
+
+  private saveDirty(): boolean {
+    if (!this.editable) {
+      return true;
     }
     try {
-      writeFile(joinPath(this.repo, this.file), 0, encodeUtf8(text));
-      if (this.commit === GitApi.INDEX) {
-        GitApi.stage(this.repo, this.file).catch((e: Object) => {
-          hilog.warn(0x0000, TAG, 'stage after diff sync failed');
-        });
-      }
-      this.savedHint = 'Saved';
+      writeFile(joinPath(this.repo, this.file), 0, encodeUtf8(this.rightText));
+      this.clearDirty();
+      this.showHint('Saved');
       this.onSaved(this.file);
-      if (this.hintTimer >= 0) {
-        clearTimeout(this.hintTimer);
-      }
-      this.hintTimer = setTimeout(() => {
-        this.savedHint = '';
-        this.hintTimer = -1;
-      }, 1600);
+      return true;
     } catch (e) {
       const err: LocalError = e as LocalError;
       this.problem = 'save failed: ' + err.message;
+      return false;
+    }
+  }
+
+  private onSaveTick(): void {
+    if (!this.sidesReady || this.problem.length > 0) {
+      return;
+    }
+    if (this.editable && this.dirty) {
+      this.saveDirty();
+    }
+  }
+
+  private reloadAfterGit(): void {
+    this.load();
+  }
+
+  private stageCurrent(): void {
+    if (!this.saveDirty()) {
+      return;
+    }
+    GitApi.stage(this.repo, this.file).then(() => {
+      this.showHint('Staged');
+      this.onSaved(this.file);
+      this.reloadAfterGit();
+    }).catch((e: Object) => {
+      const err: Error = e as Error;
+      this.problem = err.message.length > 0 ? err.message : 'stage failed';
+    });
+  }
+
+  private unstageCurrent(): void {
+    GitApi.unstage(this.repo, this.file).then(() => {
+      this.showHint('Unstaged');
+      this.onSaved(this.file);
+      this.reloadAfterGit();
+    }).catch((e: Object) => {
+      const err: Error = e as Error;
+      this.problem = err.message.length > 0 ? err.message : 'unstage failed';
+    });
+  }
+
+  private discardCurrent(): void {
+    AlertDialog.show({
+      title: this.commit === GitApi.UNTRACKED ? 'Delete File' : 'Discard Changes',
+      message: this.commit === GitApi.UNTRACKED
+        ? "Are you sure you want to delete '" + this.file + "'?"
+        : "Are you sure you want to discard changes in '" + this.file + "'?",
+      primaryButton: {
+        value: this.commit === GitApi.UNTRACKED ? 'Delete' : 'Discard Changes',
+        action: () => {
+          GitApi.discard(this.repo, this.file, this.commit === GitApi.UNTRACKED).then(() => {
+            this.showHint('Discarded');
+            this.onSaved(this.file);
+            this.reloadAfterGit();
+          }).catch((e: Object) => {
+            const err: Error = e as Error;
+            this.problem = err.message.length > 0 ? err.message : 'discard failed';
+          });
+        }
+      },
+      secondaryButton: {
+        value: 'Cancel',
+        action: () => {}
+      }
+    });
+  }
+
+  private runJs(script: string): void {
+    if (!this.webReady) {
+      return;
+    }
+    try {
+      this.controller.runJavaScript(script).catch(() => {});
+    } catch (e) {
+      hilog.warn(0x0000, TAG, 'diff script failed');
+    }
+  }
+
+  private onDiffAction(): void {
+    const action: string | undefined = AppStorage.get<string>('diffAction');
+    if (action === undefined || action.length === 0) {
+      return;
+    }
+    if (action === 'save') {
+      if (this.sidesReady && this.problem.length === 0) {
+        this.saveDirty();
+      }
+    } else if (action === 'prev') {
+      this.runJs('diffNav(-1)');
+    } else if (action === 'next') {
+      this.runJs('diffNav(1)');
+    } else if (action === 'stage') {
+      if (this.commit === GitApi.WORKTREE || this.commit === GitApi.UNTRACKED) {
+        this.stageCurrent();
+      }
+    } else if (action === 'unstage') {
+      if (this.commit === GitApi.INDEX) {
+        this.unstageCurrent();
+      }
+    } else if (action === 'discard') {
+      if (this.commit === GitApi.WORKTREE || this.commit === GitApi.UNTRACKED) {
+        this.discardCurrent();
+      }
     }
   }
 
@@ -252,7 +440,7 @@ export struct DiffPane {
         .javaScriptProxy({
           object: this.bridge,
           name: 'orfsDiff',
-          methodList: ['onReady', 'onSync'],
+          methodList: ['onReady', 'onSync', 'onStats'],
           controller: this.controller
         })
         .width('100%')

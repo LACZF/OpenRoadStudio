@@ -17,18 +17,23 @@ import subprocess
 import sys
 import tarfile
 
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+HERE = os.path.dirname(os.path.abspath(__file__))
+STUDIO_ROOT = os.path.dirname(HERE)
+ROOT = os.environ.get('ORFS_ROOT') or os.path.abspath(
+    os.path.join(HERE, '..', '..', 'OpenROAD-flow-scripts'))
 HB = '/storage/Users/currentUser/.harmonybrew'
 HOME = '/storage/Users/currentUser'
 ORFS_DEPS = os.path.join(HOME, 'orfs-deps')
 STAGE = '/data/storage/el2/base/temp/deveco/orfs-stage'
-OUT = os.path.join(ROOT, 'ohos/OpenROADViewer/entry/src/main/resources/rawfile/orfs')
+OUT = os.environ.get('ORFS_OUT') or os.path.join(
+    STUDIO_ROOT, 'OpenRoadViewer', 'entry', 'src', 'main', 'resources', 'rawfile', 'orfs')
 CHUNK_SIZE = 12 * 1024 * 1024
-VERSION = 'orfs-2026-12-27-v4'
+VERSION = 'orfs-2026-12-29-v6'
+EXTRA_BINARIES = ['column']
 EXAMPLE_MAKEFILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 'example-Makefile.mk')
 READELF = os.path.join(HB, 'bin/readelf')
-SKIP_LIBS = {'libc.so', 'ld-musl-aarch64.so.1'}
+SKIP_LIBS = {'libc.so', 'ld-musl-aarch64.so.1', 'libc.musl-aarch64.so.1'}
 SHEBANG_PLACEHOLDER_BASH = '#!/bin/sh\n'
 
 
@@ -99,6 +104,14 @@ def build_lib_index():
     sdklib = os.path.join(HB, 'Cellar/ohos-sdk-native/26.0.0.38/llvm/lib/aarch64-linux-ohos')
     if os.path.isdir(sdklib):
         dirs.append(sdklib)
+    # Bundled numpy/pandas libraries and the system libraries that the
+    # toybox/sh binaries in runtime/bin are linked against.
+    for extra in [
+        os.path.join(HOME, '.local/lib/python3.15/site-packages/numpy.libs'),
+        os.path.join(HOME, '.local/lib/python3.15/site-packages/pandas.libs'),
+    ]:
+        if os.path.isdir(extra):
+            dirs.append(extra)
     index = {}
     for d in dirs:
         try:
@@ -185,12 +198,23 @@ def prep_runtime(stage):
         (os.path.join(HB, 'bin/bash'), 'bash', 0o755),
         (os.path.join(HB, 'bin/make'), 'make', 0o755),
         (os.path.join(HB, 'opt/python@3.15/bin/python3.15'), 'python3', 0o755),
-    ]
+        ]
     bins = []
     for src, name, mode in tools:
+        if not os.path.isfile(src):
+            raise SystemExit('required runtime binary not found: ' + src)
         dst = os.path.join(bin_dir, name)
         copy_file(src, dst, mode)
         bins.append(dst)
+    for name in EXTRA_BINARIES:
+        src = os.path.join(HB, 'bin', name)
+        if os.path.isfile(src):
+            dst = os.path.join(bin_dir, name)
+            copy_file(src, dst, 0o755)
+            bins.append(dst)
+        else:
+            log('WARN optional tool not found: ' + src)
+
 
     # Python stdlib (trimmed) + required site-packages.
     py_std = os.path.join(HB, 'Cellar/python@3.15/3.15.2_4/lib/python3.15')
@@ -216,9 +240,19 @@ def prep_runtime(stage):
     mkdir(site)
     local_site = os.path.join(HOME, '.local/lib/python3.15/site-packages')
     hb_site = os.path.join(HB, 'lib/python3.15/site-packages')
-    for src, name in [(os.path.join(local_site, 'yaml'), 'yaml'),
-                      (os.path.join(hb_site, 'klayout'), 'klayout'),
-                      (os.path.join(hb_site, 'pya'), 'pya')]:
+    pkg_candidates = [
+        (os.path.join(local_site, 'yaml'), 'yaml'),
+        (os.path.join(hb_site, 'klayout'), 'klayout'),
+        (os.path.join(hb_site, 'pya'), 'pya'),
+        (os.path.join(local_site, 'numpy'), 'numpy'),
+        (os.path.join(local_site, 'numpy.libs'), 'numpy.libs'),
+        (os.path.join(local_site, 'pandas'), 'pandas'),
+        (os.path.join(local_site, 'pandas.libs'), 'pandas.libs'),
+        (os.path.join(local_site, 'dateutil'), 'dateutil'),
+        (os.path.join(local_site, 'tzdata'), 'tzdata'),
+        (os.path.join(local_site, 'ruyaml'), 'ruyaml'),
+    ]
+    for src, name in pkg_candidates:
         if os.path.isdir(src):
             dst = os.path.join(site, name)
             if os.path.exists(dst):
@@ -259,8 +293,7 @@ def prep_runtime(stage):
     mkdir(flow_dst)
     copy_file(os.path.join(flow_src, 'Makefile'), os.path.join(flow_dst, 'Makefile'))
     copy_tree(os.path.join(flow_src, 'scripts'), os.path.join(flow_dst, 'scripts'),
-              ignore=lambda d, n: {'__pycache__', 'klayout'}.intersection(n)
-              if os.path.basename(d) == 'scripts' else {'__pycache__'}.intersection(n))
+              ignore=lambda d, n: {'__pycache__'}.intersection(n))
     copy_tree(os.path.join(flow_src, 'util'), os.path.join(flow_dst, 'util'),
               ignore=lambda d, n: {'__pycache__'}.intersection(n))
     copy_tree(os.path.join(flow_src, 'platforms/common'),
@@ -795,53 +828,59 @@ def main():
     ap.add_argument('--skip-help', action='store_true')
     ap.add_argument('--stage', default=STAGE)
     ap.add_argument('--out', default=OUT)
+    ap.add_argument('--only', default='', help='comma separated components to rebuild; keep the others')
     args = ap.parse_args()
 
     stage = args.stage
     out = args.out
+    only = [x.strip() for x in args.only.split(',') if x.strip()]
     if os.path.exists(stage):
         shutil.rmtree(stage)
     mkdir(stage)
     mkdir(out)
-    # clean old chunks only
-    for name in os.listdir(out):
-        p = os.path.join(out, name)
-        if os.path.isdir(p):
-            shutil.rmtree(p)
-        else:
-            os.remove(p)
+    old_manifest = {}
+    if only and os.path.isfile(os.path.join(out, 'manifest.txt')):
+        for line in open(os.path.join(out, 'manifest.txt')).read().splitlines():
+            parts = line.split('|')
+            if len(parts) == 3:
+                old_manifest[parts[0]] = line
+    if not only:
+        # clean old chunks only
+        for name in os.listdir(out):
+            p = os.path.join(out, name)
+            if os.path.isdir(p):
+                shutil.rmtree(p)
+            else:
+                os.remove(p)
 
-    log('preparing runtime...')
-    rt = prep_runtime(stage)
-    log('runtime size %.1f MB' % (sum(os.path.getsize(os.path.join(r, f))
-        for r, d, fs in os.walk(rt) for f in fs) / 1048576.0))
+    components = []
+    if not only or 'runtime' in only:
+        log('preparing runtime...')
+        rt = prep_runtime(stage)
+        log('runtime size %.1f MB' % (sum(os.path.getsize(os.path.join(r, f))
+            for r, d, fs in os.walk(rt) for f in fs) / 1048576.0))
+        components.append(('runtime', rt))
 
     pdk_names = []
-    if not args.skip_pdks:
+    if (not only or 'pdks' in only) and not args.skip_pdks:
         log('preparing PDKs...')
         pd, pdk_names = prep_pdks(stage, args.pdks)
         log('pdk size %.1f MB' % (sum(os.path.getsize(os.path.join(r, f))
             for r, d, fs in os.walk(pd) for f in fs) / 1048576.0))
-    else:
-        pd = None
+        components.append(('pdks', pd))
 
-    log('preparing example...')
-    ex = prep_example(stage)
+    if not only or 'example' in only:
+        log('preparing example...')
+        ex = prep_example(stage)
+        components.append(('example', ex))
 
-    help_dir = None
-    if not args.skip_help:
+    if (not only or 'help' in only) and not args.skip_help:
         log('preparing help...')
         help_dir = prep_help(stage)
-
-    # tar.gz each component
-    components = [('runtime', rt)]
-    if pd:
-        components.append(('pdks', pd))
-    components.append(('example', ex))
-    if help_dir:
         components.append(('help', help_dir))
 
     manifest_lines = ['version|' + VERSION]
+    fresh = {}
     for name, src in components:
         arc = os.path.join(stage, name + '.tar.gz')
         log('packing ' + name + '...')
@@ -861,8 +900,22 @@ def main():
                     cf.write(data)
                 chunks.append(cp)
                 idx += 1
-        manifest_lines.append('%s|%d|%d' % (name, size, idx))
+        # Drop stale chunks left over from an older/larger archive.
+        for stale in os.listdir(cdir):
+            if stale.endswith('.chunk'):
+                try:
+                    if int(stale.split('.')[0]) >= idx:
+                        os.remove(os.path.join(cdir, stale))
+                except ValueError:
+                    pass
+        line = '%s|%d|%d' % (name, size, idx)
+        fresh[name] = line
         log('%s chunks=%d' % (name, idx))
+    for name in ('runtime', 'pdks', 'example', 'help'):
+        if name in fresh:
+            manifest_lines.append(fresh[name])
+        elif name in old_manifest:
+            manifest_lines.append(old_manifest[name])
 
     shutil.copy2(EXAMPLE_MAKEFILE, os.path.join(out, 'example-Makefile.mk'))
     with open(os.path.join(out, 'manifest.txt'), 'w') as f:

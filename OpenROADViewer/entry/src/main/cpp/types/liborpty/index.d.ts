@@ -6,6 +6,8 @@ export const open: (cols: number, rows: number, cwd: string, home: string,
 export const chmod: (path: string, mode: number) => number;
 export const run: (cwd: string, argsBlob: string, binRoot: string, home: string,
   timeoutMs: number) => ArrayBuffer | null;
+export const runAsync: (cwd: string, argsBlob: string, binRoot: string, home: string,
+  timeoutMs: number) => Promise<ArrayBuffer | null>;
 export const read: (handle: number) => ArrayBuffer | null;
 export const write: (handle: number, data: ArrayBuffer) => number;
 export const resize: (handle: number, cols: number, rows: number) => void;

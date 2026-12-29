@@ -271,13 +271,6 @@ export struct SettingsPane {
   @Builder SelectRow(label: string, desc: string, id: string, modified: boolean,
                      value: string, onChange: (v: string) => void) {
     Row() {
-      if (modified) {
-        Row()
-          .width(3)
-          .height('100%')
-          .backgroundColor('#007ACC')
-          .margin({ right: 8 })
-      }
       this.RowHead(label, desc, id)
       Select(fontOptions(value))
         .selected(fontIndex(value))
@@ -298,64 +291,55 @@ export struct SettingsPane {
     .width('100%')
     .padding({ left: 14, right: 14, top: 9, bottom: 9 })
     .backgroundColor('#1E1E1E')
-    .border({ width: { bottom: 1 }, color: '#2B2B2B' })
+    .border({
+      width: { left: modified ? 3 : 0, bottom: 1 },
+      color: { left: '#007ACC', bottom: '#2B2B2B' }
+    })
   }
 
   @Builder BoolRow(label: string, desc: string, id: string, modified: boolean,
                    value: boolean, onChange: (v: boolean) => void) {
     Row() {
-      if (modified) {
-        Row()
-          .width(3)
-          .height('100%')
-          .backgroundColor('#007ACC')
-          .margin({ right: 8 })
-      }
       this.RowHead(label, desc, id)
       this.BoolCheck(value, onChange)
     }
     .width('100%')
     .padding({ left: 14, right: 14, top: 9, bottom: 9 })
     .backgroundColor('#1E1E1E')
-    .border({ width: { bottom: 1 }, color: '#2B2B2B' })
+    .border({
+      width: { left: modified ? 3 : 0, bottom: 1 },
+      color: { left: '#007ACC', bottom: '#2B2B2B' }
+    })
   }
 
   @Builder NumberRow(label: string, desc: string, id: string, modified: boolean,
                      value: number, onChange: (v: number) => void) {
     Row() {
-      if (modified) {
-        Row()
-          .width(3)
-          .height('100%')
-          .backgroundColor('#007ACC')
-          .margin({ right: 8 })
-      }
       this.RowHead(label, desc, id)
       this.NumberInput(value, onChange)
     }
     .width('100%')
     .padding({ left: 14, right: 14, top: 9, bottom: 9 })
     .backgroundColor('#1E1E1E')
-    .border({ width: { bottom: 1 }, color: '#2B2B2B' })
+    .border({
+      width: { left: modified ? 3 : 0, bottom: 1 },
+      color: { left: '#007ACC', bottom: '#2B2B2B' }
+    })
   }
 
   @Builder TextRow(label: string, desc: string, id: string, modified: boolean,
                    value: string, placeholder: string, onChange: (v: string) => void) {
     Row() {
-      if (modified) {
-        Row()
-          .width(3)
-          .height('100%')
-          .backgroundColor('#007ACC')
-          .margin({ right: 8 })
-      }
       this.RowHead(label, desc, id)
       this.TextInputControl(value, placeholder, onChange)
     }
     .width('100%')
     .padding({ left: 14, right: 14, top: 9, bottom: 9 })
     .backgroundColor('#1E1E1E')
-    .border({ width: { bottom: 1 }, color: '#2B2B2B' })
+    .border({
+      width: { left: modified ? 3 : 0, bottom: 1 },
+      color: { left: '#007ACC', bottom: '#2B2B2B' }
+    })
   }
 
   @Builder CategoryTitle(title: string) {

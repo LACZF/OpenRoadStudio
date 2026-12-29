@@ -8,7 +8,7 @@ const TAG: string = 'ORStudio';
 @Component
 export struct HelpDocPane {
   @StorageLink('uiFontFamily') uiFontFamily: string = 'HarmonyOS Sans';
-  @Prop path: string = '';
+  @Prop @Watch('onPathChanged') path: string = '';
   @Prop title: string = '';
 
   @State problem: string = '';
@@ -18,7 +18,33 @@ export struct HelpDocPane {
   aboutToAppear(): void {
     if (this.path.length === 0) {
       this.problem = 'No help page selected.';
+    } else {
+      this.problem = '';
     }
+  }
+
+  onPathChanged(): void {
+    if (this.path.length === 0) {
+      this.problem = 'No help page selected.';
+      return;
+    }
+    this.problem = '';
+    const url: string = 'file://' + this.path;
+    const load = (): void => {
+      try {
+        this.controller.loadUrl(url);
+      } catch (e) {
+        // The webview may still be attaching; try once more shortly.
+        setTimeout(() => {
+          try {
+            this.controller.loadUrl(url);
+          } catch (e2) {
+            hilog.warn(0x0000, TAG, 'help page load failed');
+          }
+        }, 80);
+      }
+    };
+    setTimeout(load, 0);
   }
 
   build() {

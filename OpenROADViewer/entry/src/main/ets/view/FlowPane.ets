@@ -104,12 +104,13 @@ export struct FlowPane {
 
   private loadOwnProject(): ProjectInfo | undefined {
     if (this.windowKey.length > 0) {
-      const root: string | undefined = AppStorage.get<string>('flowProjectRoot_' + this.windowKey);
-      if (root !== undefined && root.length > 0) {
-        const p: ProjectInfo | undefined = loadProjectAt(root);
-        if (p !== undefined) {
-          return p;
+      const key: string = 'flowProjectRoot_' + this.windowKey;
+      const root: string | undefined = AppStorage.get<string>(key);
+      if (root !== undefined) {
+        if (root.length === 0) {
+          return undefined;
         }
+        return loadProjectAt(root);
       }
     }
     return loadCurrentProject();
@@ -216,6 +217,9 @@ export struct FlowPane {
     this.ensureStages();
     if (p !== undefined) {
       saveCurrentProject(p.root);
+      if (this.windowKey.length > 0) {
+        AppStorage.setOrCreate('flowProjectRoot_' + this.windowKey, p.root);
+      }
     }
   }
 
@@ -358,10 +362,9 @@ export struct FlowPane {
           .textAlign(TextAlign.Center)
           .onClick(() => {
             const cur: ProjectInfo | undefined = this.loadOwnProject();
-            if (cur !== undefined) {
-              this.project = cur;
-              this.syncProjectView();
-            }
+            this.project = cur;
+            this.syncProjectView();
+            this.ensureStages();
           })
       }
       .width('100%')

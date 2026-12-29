@@ -38,12 +38,15 @@ export const SK_FLOW_AUTO_GUI: string = 'openroad.flow.openResultInGui';
 export const SK_FLOW_STAGES: string = 'openroad.flow.stages';
 export const SK_GUI_FONT_FAMILY: string = 'openroad.gui.fontFamily';
 export const SK_GUI_FONT_SIZE: string = 'openroad.gui.fontSize';
+export const SK_SCM_REFRESH_INTERVAL: string = 'git.statusRefreshInterval';
+export const SCM_REFRESH_DEFAULT_MS: number = 3000;
 
 const KNOWN_KEYS: string[] = [
   SK_EDITOR_FONT_FAMILY, SK_EDITOR_FONT_SIZE, SK_EDITOR_LINE_HEIGHT, SK_AUTO_SAVE,
   SK_TERMINAL_FONT_FAMILY, SK_TERMINAL_FONT_SIZE, SK_TERMINAL_LINE_HEIGHT,
   SK_TERMINAL_PROFILES, SK_UI_FONT_FAMILY, SK_UI_FONT_SIZE,
-  SK_FLOW_AUTO_GUI, SK_FLOW_STAGES, SK_GUI_FONT_FAMILY, SK_GUI_FONT_SIZE
+  SK_FLOW_AUTO_GUI, SK_FLOW_STAGES, SK_GUI_FONT_FAMILY, SK_GUI_FONT_SIZE,
+  SK_SCM_REFRESH_INTERVAL
 ];
 
 function decodeText(bytes: Uint8Array): string {
@@ -326,6 +329,13 @@ export function applySettingsMap(map: Map<string, JsonValue>): void {
   if (v !== undefined && numOf(v) > 0) {
     AppStorage.setOrCreate(GUI_FONT_SIZE, Math.round(numOf(v)));
   }
+  v = map.get(SK_SCM_REFRESH_INTERVAL);
+  if (v !== undefined) {
+    const n: number = numOf(v);
+    if (!Number.isNaN(n)) {
+      AppStorage.setOrCreate('gitStatusRefreshMs', n <= 0 ? 0 : Math.max(500, Math.round(n)));
+    }
+  }
 }
 
 function stringSetting(key: string, fallback: string): string {
@@ -362,6 +372,10 @@ export function currentSettingsMap(): Map<string, JsonValue> {
     stagesToJson(AppStorage.get<string>(FLOW_SELECTED_STAGES) ?? DEFAULT_ALL_STAGES));
   m.set(SK_GUI_FONT_FAMILY, jsonStr(stringSetting(GUI_FONT_FAMILY, DEFAULT_GUI_FAMILY)));
   m.set(SK_GUI_FONT_SIZE, jsonNum(numberSetting(GUI_FONT_SIZE, 12)));
+  const rawRefresh: number | undefined = AppStorage.get<number>('gitStatusRefreshMs');
+  const refreshMs: number = rawRefresh === undefined || Number.isNaN(rawRefresh)
+    ? SCM_REFRESH_DEFAULT_MS : rawRefresh;
+  m.set(SK_SCM_REFRESH_INTERVAL, jsonNum(refreshMs));
   return m;
 }
 
@@ -392,6 +406,9 @@ export function prepareSettingsJson(scope: string, rootPath: string): string {
 }
 
 export function loadAppSettings(): void {
+  if (AppStorage.get<number>('gitStatusRefreshMs') === undefined) {
+    AppStorage.setOrCreate('gitStatusRefreshMs', SCM_REFRESH_DEFAULT_MS);
+  }
   const ctx: common.UIAbilityContext | undefined =
     AppStorage.get<common.UIAbilityContext>('abilityContext');
   const userPath: string = userSettingsPath();

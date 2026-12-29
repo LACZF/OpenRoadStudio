@@ -128,6 +128,7 @@ public:
     bool readyForSnapshot();
     int screenWidth() const;
     int screenHeight() const;
+    bool isMainWindow(QWindow *window) const { return window == m_window; }
 
 private:
     void onReadyRead();

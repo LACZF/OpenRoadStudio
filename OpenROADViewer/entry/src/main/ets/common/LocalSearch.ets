@@ -34,6 +34,14 @@ export class SearchOptions {
   include: string = '';
   exclude: string = '';
   subdir: string = '';
+  useExcludeSettings: boolean = true;
+}
+
+function skipSearchDir(name: string, opts: SearchOptions): boolean {
+  if (name.startsWith('.')) {
+    return true;
+  }
+  return opts.useExcludeSettings && skipDir(name);
 }
 
 export class SearchResult {
@@ -644,7 +652,7 @@ export function searchTree(root: string, opts: SearchOptions,
       const path: string = task.path.endsWith('/')
         ? task.path + entry.name : task.path + '/' + entry.name;
       if (entry.kind === EntryKind.DIR) {
-        if (task.depth < MAX_DEPTH && !skipDir(entry.name) && !entry.name.startsWith('.')) {
+        if (task.depth < MAX_DEPTH && !skipSearchDir(entry.name, opts)) {
           queue.push(new DirTask(path, task.depth + 1));
         }
         continue;
@@ -752,7 +760,7 @@ export async function searchTreeAsync(root: string, opts: SearchOptions,
       const path: string = task.path.endsWith('/')
         ? task.path + entry.name : task.path + '/' + entry.name;
       if (entry.kind === EntryKind.DIR) {
-        if (task.depth < MAX_DEPTH && !skipDir(entry.name) && !entry.name.startsWith('.')) {
+        if (task.depth < MAX_DEPTH && !skipSearchDir(entry.name, opts)) {
           queue.push(new DirTask(path, task.depth + 1));
         }
         continue;
@@ -891,7 +899,7 @@ export function replaceTree(root: string, opts: SearchOptions,
       const path: string = task.path.endsWith('/')
         ? task.path + entry.name : task.path + '/' + entry.name;
       if (entry.kind === EntryKind.DIR) {
-        if (task.depth < MAX_DEPTH && !skipDir(entry.name) && !entry.name.startsWith('.')) {
+        if (task.depth < MAX_DEPTH && !skipSearchDir(entry.name, opts)) {
           queue.push(new DirTask(path, task.depth + 1));
         }
         continue;

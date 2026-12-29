@@ -67,6 +67,26 @@ export default class GuiAbility extends UIAbility {
       return;
     }
     const mainWindow: window.Window = windowStage.getMainWindowSync();
+    let density: number = AppStorage.get<number>('density') ?? 0;
+    if (density <= 0) {
+      try {
+        density = display.getDefaultDisplaySync().densityPixels;
+      } catch (e) {
+        density = 1;
+      }
+      AppStorage.setOrCreate('density', density);
+    }
+    try {
+      const props: window.WindowProperties = mainWindow.getWindowProperties();
+      AppStorage.setOrCreate('winW', props.windowRect.width);
+      AppStorage.setOrCreate('winH', props.windowRect.height);
+    } catch (e) {
+      // window metrics unavailable
+    }
+    mainWindow.on('windowSizeChange', (size: window.Size) => {
+      AppStorage.setOrCreate('winW', size.width);
+      AppStorage.setOrCreate('winH', size.height);
+    });
     try {
       mainWindow.setWindowTitle(this.gdsHtml.length > 0
         ? (this.gdsTitle.length > 0 ? this.gdsTitle : 'OpenROAD GDS Viewer')

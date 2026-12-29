@@ -369,6 +369,9 @@ export struct CodeEditorPane {
       case 'indentLess':
         script = 'cm.execCommand("indentLess");cm.focus()';
         break;
+      case 'find':
+        script = 'editorShowFind()';
+        break;
       default:
         script = '';
         break;
@@ -723,6 +726,12 @@ export struct CodeEditorPane {
               .width('100%')
               .height('100%')
               .backgroundColor('#00000000')
+              .onMouse((e: MouseEvent) => {
+                if (e.button === MouseButton.Right && e.action === MouseAction.Press) {
+                  e.stopPropagation();
+                  this.closeEditorMenu();
+                }
+              })
               .onClick(() => {
                 this.closeEditorMenu();
               })

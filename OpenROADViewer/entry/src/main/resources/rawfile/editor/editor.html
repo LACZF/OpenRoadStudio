@@ -34,10 +34,34 @@
   .cm-s-default .cm-attribute { color: #9cdcfe; }
   .cm-s-default .cm-header { color: #569cd6; }
   .cm-s-default .cm-link { color: #4ea1e0; }
+  #findWidget {
+    position: absolute; top: 6px; right: 14px; z-index: 1000;
+    display: none; align-items: center; background: #252526;
+    border: 1px solid #454545; border-radius: 4px; padding: 3px 6px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.5);
+    font: 12px monospace; color: #d0d0d0;
+  }
+  #findWidget input {
+    background: #3c3c3c; border: 1px solid #555; color: #e0e0e0;
+    padding: 3px 6px; width: 180px; outline: none;
+    font-family: monospace; font-size: 12px;
+  }
+  #findWidget input:focus { border-color: #007acc; }
+  #findWidget .fwBtn { padding: 2px 6px; cursor: pointer; color: #c8c8c8; user-select: none; }
+  #findWidget .fwBtn:hover { background: #3c3c3c; }
+  #findCount { color: #9a9a9a; min-width: 44px; text-align: center; font-size: 11px; }
+  .orfs-find-match { background: #ea5c0055; border-radius: 1px; }
 </style>
 </head>
 <body>
 <div id="editor"></div>
+<div id="findWidget">
+  <input id="findInput" type="text" placeholder="Find" />
+  <span id="findCount"></span>
+  <span class="fwBtn" id="findPrev" title="Previous match (Shift+Enter)">↑</span>
+  <span class="fwBtn" id="findNext" title="Next match (Enter)">↓</span>
+  <span class="fwBtn" id="findClose" title="Close (Escape)">✕</span>
+</div>
 <script src="lib/codemirror.js"></script>
 <script src="mode/clike/clike.js"></script>
 <script src="mode/javascript/javascript.js"></script>
@@ -69,6 +93,7 @@
 
   window.setDoc = function (text, mode) {
     ready = false;
+    if (typeof hideFind === 'function') hideFind();
     cm.setOption('mode', mode || 'text/plain');
     cm.setValue(text || '');
     cm.clearHistory();
@@ -157,6 +182,103 @@
     cm.setCursor({ line: target, ch: Math.min(cur.ch, cm.getLine(target).length) });
     cm.focus();
   };
+  var findWidgetElem = document.getElementById('findWidget');
+  var findInputElem = document.getElementById('findInput');
+  var findCountElem = document.getElementById('findCount');
+  var findMarks = [];
+  var findMatches = [];
+  var findIndex = -1;
+  var findVisible = false;
+  function clearFindMarks() {
+    for (var i = 0; i < findMarks.length; i++) {
+      try { findMarks[i].clear(); } catch (e) {}
+    }
+    findMarks = [];
+  }
+  function updateFindCount() {
+    if (!findInputElem.value) {
+      findCountElem.textContent = '';
+      return;
+    }
+    if (findMatches.length === 0) {
+      findCountElem.textContent = 'No results';
+    } else {
+      findCountElem.textContent = (findIndex + 1) + '/' + findMatches.length;
+    }
+  }
+  function updateFindHighlights() {
+    clearFindMarks();
+    findMatches = [];
+    findIndex = -1;
+    var q = findInputElem.value;
+    if (!q) {
+      updateFindCount();
+      return;
+    }
+    var lines = cm.getValue().split('\n');
+    var ql = q.toLowerCase();
+    for (var li = 0; li < lines.length && findMatches.length < 5000; li++) {
+      var hay = lines[li].toLowerCase();
+      var pos = hay.indexOf(ql);
+      while (pos >= 0) {
+        findMatches.push({ line: li, ch: pos, len: q.length });
+        try {
+          findMarks.push(cm.markText({ line: li, ch: pos }, { line: li, ch: pos + q.length },
+            { className: 'orfs-find-match' }));
+        } catch (e) {}
+        pos = hay.indexOf(ql, pos + Math.max(1, q.length));
+        if (findMatches.length >= 5000) break;
+      }
+    }
+    updateFindCount();
+  }
+  function gotoFindMatch(delta) {
+    if (findMatches.length === 0) return;
+    findIndex = (findIndex + delta + findMatches.length) % findMatches.length;
+    var m = findMatches[findIndex];
+    cm.setSelection({ line: m.line, ch: m.ch }, { line: m.line, ch: m.ch + m.len });
+    cm.scrollIntoView({ line: m.line, ch: m.ch }, 100);
+    updateFindCount();
+  }
+  function showFind() {
+    findVisible = true;
+    findWidgetElem.style.display = 'flex';
+    var sel = cm.getSelection();
+    if (sel && sel.indexOf('\n') < 0 && sel.length < 200) {
+      findInputElem.value = sel;
+    }
+    findInputElem.focus();
+    findInputElem.select();
+    updateFindHighlights();
+  }
+  function hideFind() {
+    findVisible = false;
+    clearFindMarks();
+    findMatches = [];
+    findIndex = -1;
+    if (findWidgetElem) findWidgetElem.style.display = 'none';
+    if (findCountElem) findCountElem.textContent = '';
+    try { cm.focus(); } catch (e) {}
+  }
+  window.editorShowFind = showFind;
+  window.editorHideFind = hideFind;
+  findInputElem.addEventListener('input', updateFindHighlights);
+  findInputElem.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      gotoFindMatch(e.shiftKey ? -1 : 1);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      hideFind();
+    }
+  });
+  document.getElementById('findPrev').addEventListener('click', function () { gotoFindMatch(-1); });
+  document.getElementById('findNext').addEventListener('click', function () { gotoFindMatch(1); });
+  document.getElementById('findClose').addEventListener('click', function () { hideFind(); });
+  cm.on('change', function () {
+    if (findVisible) updateFindHighlights();
+  });
+
   window.editorToggleComment = function () {
     var from = cm.getCursor('from');
     var to = cm.getCursor('to');

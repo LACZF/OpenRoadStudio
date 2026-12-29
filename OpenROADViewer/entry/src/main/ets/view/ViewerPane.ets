@@ -58,6 +58,7 @@ export struct ViewerPane {
   // attaching would announce a pixel ratio of one and lay the GUI out at
   // twice its size.  Wait a beat for the area, then send.
   private helloTimer: number = -1;
+  private resizeTimer: number = -1;
   private shiftDown: boolean = false;
   private ctrlDown: boolean = false;
   private altDown: boolean = false;
@@ -234,10 +235,16 @@ export struct ViewerPane {
     // the plugin gives up (and openroad exits) when no hello arrives.  Fall
     // back to the component area and correct it once the surface is known.
     if (this.fbW <= 0 || this.fbH <= 0) {
-      const w: number = this.areaW > 0 ? Math.round(this.areaW) : this.winW;
-      const h: number = this.areaH > 0 ? Math.round(this.areaH) : this.winH;
-      this.fbW = w;
-      this.fbH = h;
+      const scale: number = this.dpr();
+      if (this.areaW > 0 && this.areaH > 0) {
+        // Component area is in vp; surface sizes use physical pixels.
+        this.fbW = Math.max(1, Math.round(this.areaW * scale));
+        this.fbH = Math.max(1, Math.round(this.areaH * scale));
+      } else if (this.winW > 0 && this.winH > 0) {
+        // WindowProperties are already in physical pixels.
+        this.fbW = Math.max(1, Math.round(this.winW));
+        this.fbH = Math.max(1, Math.round(this.winH));
+      }
     }
     if (this.fbW <= 0 || this.fbH <= 0) {
       return;
@@ -263,10 +270,30 @@ export struct ViewerPane {
   }
 
   onWindowSize(): void {
-    this.refreshSurface();
-    if (this.server.isConnected()) {
-      this.sendHelloNow();
+    this.scheduleResizeCheck();
+  }
+
+  private scheduleResizeCheck(): void {
+    if (this.resizeTimer >= 0) {
+      clearTimeout(this.resizeTimer);
+      this.resizeTimer = -1;
     }
+    let tries: number = 0;
+    const step = (): void => {
+      this.refreshSurface();
+      if (this.server.isConnected()) {
+        this.sendHelloNow();
+      }
+      tries += 1;
+      if (tries < 10) {
+        this.resizeTimer = setTimeout(() => {
+          step();
+        }, 80);
+      } else {
+        this.resizeTimer = -1;
+      }
+    };
+    step();
   }
 
   private refreshSurface(): void {
@@ -277,8 +304,8 @@ export struct ViewerPane {
     let h: number = 0;
     try {
       const rect: SurfaceRect = this.controller.getXComponentSurfaceRect();
-      w = rect.surfaceWidth;
-      h = rect.surfaceHeight;
+      w = Math.max(1, Math.round(rect.surfaceWidth));
+      h = Math.max(1, Math.round(rect.surfaceHeight));
     } catch (e) {
       const err: BusinessError = e as BusinessError;
       hilog.warn(0x0000, TAG, 'surface rect failed %{public}d', err.code);
@@ -289,8 +316,9 @@ export struct ViewerPane {
       if (this.areaW <= 0 || this.areaH <= 0) {
         return;
       }
-      w = Math.round(this.areaW);
-      h = Math.round(this.areaH);
+      const scale: number = this.dpr();
+      w = Math.max(1, Math.round(this.areaW * scale));
+      h = Math.max(1, Math.round(this.areaH * scale));
       hilog.warn(0x0000, TAG, 'surface rect empty, using area %{public}dx%{public}d', w, h);
     }
     const resized: boolean = w !== this.fbW || h !== this.fbH;
@@ -643,10 +671,7 @@ export struct ViewerPane {
           if (w > 0 && h > 0) {
             this.areaW = w;
             this.areaH = h;
-            this.refreshSurface();
-            if (this.server.isConnected()) {
-              this.sendHelloNow();
-            }
+            this.scheduleResizeCheck();
           }
         })
         .onDestroy(() => {

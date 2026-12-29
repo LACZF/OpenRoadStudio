@@ -285,6 +285,50 @@ async function extractComponent(name: string, destRoot: string): Promise<boolean
   return true;
 }
 
+function cleanupRuntimeShims(rt: string): void {
+  const bin: string = rt + '/bin';
+  const list: string = readSmall(bin + '/toybox.applets');
+  const names: string[] = list.length > 0 ? list.split('\n') : [];
+  for (const raw of names) {
+    const name: string = raw.trim();
+    if (name.length === 0) {
+      continue;
+    }
+    try {
+      const link: string = bin + '/' + name;
+      if (fileIo.accessSync(link)) {
+        fileIo.unlinkSync(link);
+      }
+    } catch (e) {
+      // best effort
+    }
+  }
+  for (const fixed of ['toybox', 'sh', 'toybox.applets']) {
+    try {
+      const path: string = bin + '/' + fixed;
+      if (fileIo.accessSync(path)) {
+        fileIo.unlinkSync(path);
+      }
+    } catch (e) {
+      // best effort
+    }
+  }
+  // These system libraries shadow the /system/lib64 copies used by
+  // /system/bin toybox applets and must not be in the app's LD_LIBRARY_PATH.
+  const libDir: string = rt + '/lib';
+  for (const lib of ['libcrypto_openssl.z.so', 'libssl_openssl.z.so',
+                     'libselinux.z.so', 'libpcre2.z.so']) {
+    try {
+      const path: string = libDir + '/' + lib;
+      if (fileIo.accessSync(path)) {
+        fileIo.unlinkSync(path);
+      }
+    } catch (e) {
+      // best effort
+    }
+  }
+}
+
 export async function ensureRuntime(): Promise<boolean> {
   const root: string = filesRoot();
   if (root.length === 0) {
@@ -292,6 +336,7 @@ export async function ensureRuntime(): Promise<boolean> {
   }
   const rt: string = orfsRuntimeRoot();
   if (readyOf('runtime') && runtimeReadyRoot === rt) {
+    cleanupRuntimeShims(rt);
     return true;
   }
   if (preparing !== undefined) {
@@ -304,6 +349,11 @@ export async function ensureRuntime(): Promise<boolean> {
           await ensureTermAssets();
           const ok: boolean = await extractComponent('runtime', rt);
           if (ok) {
+            try {
+              cleanupRuntimeShims(rt);
+            } catch (e) {
+              hilog.warn(0x0000, TAG, 'runtime applet cleanup failed');
+            }
             runtimeReadyRoot = rt;
           }
           resolve(ok);

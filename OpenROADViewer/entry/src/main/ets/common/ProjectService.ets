@@ -1,5 +1,5 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { exists, listDir, localPathOf, readFile, writeFile, makeDir, joinPath, pickFolder } from './LocalFs';
+import { baseName, exists, listDir, localPathOf, readFile, writeFile, makeDir, joinPath, pickFolder } from './LocalFs';
 import {
   orfsExampleRoot, orfsPdkRoot, orfsRuntimeRoot, filesRoot, orfsVersion,
   ensureExampleMakefile
@@ -336,6 +336,12 @@ function shellCopyTree(src: string, dst: string): Promise<number> {
   return execShell(cmd, parent, 120000);
 }
 
+function shellCopyTreeInto(src: string, dst: string): Promise<number> {
+  const cmd: string = '/bin/mkdir -p ' + quoteArg(dst)
+    + ' && /bin/cp -rf ' + quoteArg(src + '/.') + ' ' + quoteArg(dst + '/');
+  return execShell(cmd, dst, 120000);
+}
+
 function nextProjectName(prefix: string): string {
   const root: string = filesRoot() + '/projects';
   for (let i: number = 1; i < 1000; i++) {
@@ -348,7 +354,10 @@ function nextProjectName(prefix: string): string {
 }
 
 // Copies the bundled example template into a fresh writable project.
-export async function createProjectFromExample(exampleId: string = EXAMPLE_GCD):
+// A user-selected destination folder is used directly as the project root;
+// otherwise a new folder is created under the sandbox projects directory.
+export async function createProjectFromExample(exampleId: string = EXAMPLE_GCD,
+                                               destination: string = ''):
   Promise<ProjectInfo | undefined> {
   const id: string = exampleId.length > 0 ? exampleId : EXAMPLE_GCD;
   const src: string = exampleProjectDir(id);
@@ -356,11 +365,27 @@ export async function createProjectFromExample(exampleId: string = EXAMPLE_GCD):
     return undefined;
   }
   const prefix: string = id.indexOf('ibex') >= 0 ? 'ibex-project' : 'gcd-project';
-  const name: string = nextProjectName(prefix);
-  const root: string = filesRoot() + '/projects';
-  makeDir(root);
-  const dst: string = root + '/' + name;
-  const code: number = await shellCopyTree(src, dst);
+  let dst: string = '';
+  let name: string = '';
+  let intoExisting: boolean = false;
+  if (destination.length > 0) {
+    dst = localPathOf(destination);
+    if (dst.length === 0 || !exists(dst)) {
+      return undefined;
+    }
+    name = baseName(dst);
+    if (name.length === 0) {
+      name = prefix;
+    }
+    intoExisting = true;
+  } else {
+    name = nextProjectName(prefix);
+    const root: string = filesRoot() + '/projects';
+    makeDir(root);
+    dst = root + '/' + name;
+  }
+  const code: number = intoExisting
+    ? await shellCopyTreeInto(src, dst) : await shellCopyTree(src, dst);
   if (code !== 0) {
     hilog.warn(0x0000, TAG, 'copy example failed code=%{public}d', code);
     return undefined;

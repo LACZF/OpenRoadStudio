@@ -535,13 +535,13 @@ export class SessionManager {
     }
     const name: string = file.substring(file.lastIndexOf('/') + 1);
     const short: string = commit.substring(0, 8);
-    let title: string = 'Diff ' + name + ' ' + short;
+    let title: string = name + ' (' + short + ')';
     if (commit === '__index') {
-      title = 'Staged: ' + name;
+      title = name + ' (Index)';
     } else if (commit === '__worktree') {
-      title = 'Changes: ' + name;
+      title = name + ' (Working Tree)';
     } else if (commit === '__untracked') {
-      title = 'New: ' + name;
+      title = name + ' (Working Tree)';
     }
     const tab: TabItem = this.newTab(TabKind.DIFF, title, repo);
     tab.commit = commit;

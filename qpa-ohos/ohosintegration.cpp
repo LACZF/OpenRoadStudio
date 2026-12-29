@@ -198,10 +198,18 @@ QOhosWindow::QOhosWindow(QWindow *window, QOhosScreen *screen, QOhosIntegration 
 
 void QOhosWindow::setGeometry(const QRect &rect)
 {
-    if (m_geometry == rect)
+    QRect target = rect;
+    if (m_screen && m_integration && window()->type() == Qt::Window
+        && m_integration->isMainWindow(window())) {
+        // The OpenROAD main window must always fill the viewer surface.
+        // Otherwise Qt's smaller initial geometry leaves the rest of the
+        // composited frame black until the window is maximized.
+        target = m_screen->geometry();
+    }
+    if (m_geometry == target)
         return;
-    m_geometry = rect;
-    QWindowSystemInterface::handleGeometryChange(window(), rect);
+    m_geometry = target;
+    QWindowSystemInterface::handleGeometryChange(window(), target);
 }
 
 void QOhosIntegration::markDirty(const QRect &rect)
@@ -235,10 +243,18 @@ void QOhosWindow::setVisible(bool visible)
         qInfo() << "ohos QPA: setVisible" << visible << "type" << window()->type() << geometry();
     }
     if (visible) {
+        if (m_screen && m_integration && window()->type() == Qt::Window
+            && m_integration->isMainWindow(window())) {
+            const QRect g = m_screen->geometry();
+            if (m_geometry != g) {
+                m_geometry = g;
+                QWindowSystemInterface::handleGeometryChange(window(), g);
+            }
+        }
         if (m_integration)
             if (QOhosIntegration *integration = g_integration)
                 integration->markDirty(geometry());
-        QWindowSystemInterface::handleExposeEvent(window(), QRegion(window()->geometry()));
+        QWindowSystemInterface::handleExposeEvent(window(), QRegion(geometry()));
         QWindowSystemInterface::handleWindowActivated(window(), Qt::ActiveWindowFocusReason);
         if (QOhosIntegration *integration = g_integration)
             integration->flushNow();

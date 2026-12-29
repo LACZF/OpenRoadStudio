@@ -7,10 +7,15 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { SessionManager } from '../model/SessionManager';
 import { TermSession } from '../model/TermSession';
 
+export class TerminalKeyProxy {
+  handler: ((e: KeyEvent) => void) | undefined = undefined;
+}
+
 @Component
 export struct TerminalPane {
   @Prop @Watch('onTabChanged') tabId: string = '';
   @Prop title: string = 'Terminal';
+  keyProxy: TerminalKeyProxy = new TerminalKeyProxy();
   @StorageLink('terminalFontFamily') @Watch('onFontChanged') terminalFontFamily: string = 'monospace';
   @StorageLink('terminalFontSize') @Watch('onFontChanged') terminalFontSize: number = 13;
   @StorageLink('terminalLineHeight') @Watch('onFontChanged') terminalLineHeight: number = 18;
@@ -30,7 +35,7 @@ export struct TerminalPane {
   private mgr: SessionManager = SessionManager.instance();
   // The focused element of the terminal: keys go straight to the shell, with
   // no input field to tap first.
-  private rootId: string = '';
+  @State private rootId: string = '';
   private ready: boolean = false;
   private shiftDown: boolean = false;
   private ctrlDown: boolean = false;
@@ -75,6 +80,9 @@ export struct TerminalPane {
   }
 
   aboutToDisappear(): void {
+    AppStorage.setOrCreate('terminalFocused', false);
+    AppStorage.setOrCreate('terminalBounds', '');
+    this.keyProxy.handler = undefined;
     this.detach();
   }
 
@@ -99,6 +107,9 @@ export struct TerminalPane {
     }
     this.session = s;
     this.ready = true;
+    this.keyProxy.handler = (e: KeyEvent) => {
+      this.handleKey(e);
+    };
     this.note = s.note;
     this.sizeText = s.cols.toString() + 'x' + s.rows.toString();
     // Output keeps arriving while the tab is hidden; only the visible pane
@@ -153,6 +164,7 @@ export struct TerminalPane {
       this.session.onUpdate = () => {};
       this.ready = false;
     }
+    this.keyProxy.handler = undefined;
     this.stopRepaint();
     this.dirty = false;
     this.session = new TermSession();
@@ -234,6 +246,7 @@ export struct TerminalPane {
 
   private focus(): void {
     this.blurEditor();
+    AppStorage.setOrCreate('terminalFocused', true);
     try {
       this.getUIContext().getFocusController().requestFocus(this.rootId);
     } catch (e) {
@@ -339,7 +352,6 @@ export struct TerminalPane {
       return;
     }
     e.stopPropagation();
-    this.blurEditor();
     if (this.handleClipboardKey(code)) {
       return;
     }
@@ -414,6 +426,7 @@ export struct TerminalPane {
     if (e.button !== MouseButton.Left || e.action !== MouseAction.Press) {
       return;
     }
+    this.focus();
     const now: number = Date.now();
     if (now - this.lastClickMs <= 450
         && Math.abs(e.x - this.lastClickX) <= 8
@@ -539,13 +552,14 @@ export struct TerminalPane {
       } else {
         Scroll(this.scroller) {
           Text(this.screen)
+            .focusable(false)
             .fontSize(this.terminalFontSize.toString() + 'vp')
             .fontFamily(this.terminalFontFamily.length > 0 ? this.terminalFontFamily : 'monospace')
             .lineHeight(this.lineHeightPx().toString() + 'vp')
             .fontColor('#CCCCCC')
             .textAlign(TextAlign.Start)
             .width('100%')
-            .padding({ left: 6, right: 6, top: 4 })
+            .padding({ left: 6, right: 6, top: 0, bottom: 0 })
             .copyOption(CopyOptions.LocalDevice)
             .selection(this.selStart, this.selEnd)
             .onTextSelectionChange((start: number, end: number) => {
@@ -569,9 +583,18 @@ export struct TerminalPane {
         }
         .layoutWeight(1)
         .width('100%')
+        .focusable(false)
         .align(Alignment.TopStart)
         .scrollBar(BarState.Auto)
         .edgeEffect(EdgeEffect.None, { alwaysEnabled: false })
+        .onScrollFrameBegin((offset: number, state: ScrollState) => {
+          const current: number = this.scroller.currentOffset().yOffset;
+          let remain: number = offset;
+          if (current <= 0 && offset < 0) {
+            remain = 0;
+          }
+          return { offsetRemain: remain };
+        })
         .onAreaChange((oldValue: Area, newValue: Area) => {
           this.onSize(Number(newValue.width), Number(newValue.height));
         })
@@ -590,16 +613,34 @@ export struct TerminalPane {
     .focusable(true)
     .defaultFocus(true)
     .focusOnTouch(true)
+    .onAreaChange((oldValue: Area, newValue: Area) => {
+      const gp: Position = newValue.globalPosition;
+      const gx: number = Number(gp.x);
+      const gy: number = Number(gp.y);
+      const gw: number = Number(newValue.width);
+      const gh: number = Number(newValue.height);
+      AppStorage.setOrCreate('terminalBounds',
+        gx.toString() + ',' + gy.toString() + ',' + gw.toString() + ',' + gh.toString());
+    })
+    .onMouse((e: MouseEvent) => {
+      if (e.action === MouseAction.Press) {
+        this.focus();
+      }
+    })
     .onClick(() => {
       this.focus();
     })
     .onKeyEvent((e: KeyEvent) => {
       this.handleKey(e);
     })
+    .onFocus(() => {
+      AppStorage.setOrCreate('terminalFocused', true);
+    })
     .onBlur(() => {
       this.shiftDown = false;
       this.ctrlDown = false;
       this.altDown = false;
+      AppStorage.setOrCreate('terminalFocused', false);
     })
   }
 }

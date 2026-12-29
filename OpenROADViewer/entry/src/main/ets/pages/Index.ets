@@ -17,7 +17,7 @@ import {
   rankQuickFiles, searchSymbols
 } from '../common/LocalSearch';
 import { CodeEditorPane } from '../view/CodeEditorPane';
-import { TerminalPane } from '../view/TerminalPane';
+import { TerminalPane, TerminalKeyProxy } from '../view/TerminalPane';
 import { SettingsPane } from '../view/SettingsPane';
 import { ShortcutsPane } from '../view/ShortcutsPane';
 import { FileTreePane } from '../view/FileTreePane';
@@ -31,10 +31,13 @@ import { FlowPane } from '../view/FlowPane';
 import { HelpDocPane } from '../view/HelpDocPane';
 import { OutputPane } from '../view/OutputPane';
 import { SchematicPane } from '../view/SchematicPane';
-import { ensureAll, ensureHelp, orfsHelpRoot } from '../common/OrfsAssets';
 import {
-  ProjectInfo, loadCurrentProject, loadProjectAt, bindExternalPdk, importExternalPdk, addExternalRtl,
-  importRtl, setExternalSdc, openExampleProject, createProjectFromExample, openExternalProject
+  ensureAll, ensureHelp, ensureRuntime, ensurePdks, orfsHelpRoot, orfsRuntimeRoot, orfsPdkRoot
+} from '../common/OrfsAssets';
+import {
+  ProjectInfo, loadCurrentProject, loadProjectAt, saveCurrentProject, bindExternalPdk,
+  importExternalPdk, addExternalRtl, importRtl, setExternalSdc, openExampleProject,
+  createProjectFromExample, openExternalProject
 } from '../common/ProjectService';
 import { FlowRunner } from '../common/FlowRunner';
 import { TerminalProfile, parseTerminalProfiles } from '../common/TerminalProfiles';
@@ -87,6 +90,32 @@ struct ActivityBarIcon {
   @Prop glyph: string = '';
   @Prop active: boolean = false;
   onTap: () => void = () => {};
+  onNewWindow: () => void = () => {};
+  @State menuOpen: boolean = false;
+
+  @Builder DockMenu() {
+    Column() {
+      Row() {
+        Text('New Window').fontFamily(this.uiFontFamily)
+          .fontSize(12)
+          .fontColor('#DCDCDC')
+          .layoutWeight(1)
+      }
+      .width('100%')
+      .height(28)
+      .padding({ left: 12, right: 10 })
+      .onClick(() => {
+        this.menuOpen = false;
+        this.onNewWindow();
+      })
+    }
+    .width(150)
+    .padding({ top: 4, bottom: 4 })
+    .backgroundColor('#252526')
+    .border({ width: 1, color: '#454545' })
+    .borderRadius(6)
+    .shadow({ radius: 16, color: '#80000000', offsetX: 0, offsetY: 6 })
+  }
 
   build() {
     Column() {
@@ -104,6 +133,25 @@ struct ActivityBarIcon {
       width: { left: 3 },
       color: this.active ? '#0097FB' : '#00000000'
     })
+    .onMouse((e: MouseEvent) => {
+      if (e.button === MouseButton.Right && e.action === MouseAction.Press) {
+        e.stopPropagation();
+        this.menuOpen = true;
+      }
+    })
+    .bindPopup(this.menuOpen, {
+      builder: this.DockMenu,
+      placement: Placement.Right,
+      enableArrow: false,
+      popupColor: '#252526',
+      radius: 6,
+      backgroundBlurStyle: BlurStyle.NONE,
+      onStateChange: (e) => {
+        if (!e.isVisible) {
+          this.menuOpen = false;
+        }
+      }
+    })
     .onClick(() => {
       this.onTap();
     })
@@ -112,8 +160,35 @@ struct ActivityBarIcon {
 
 @Component
 struct FlowBarIcon {
+  @StorageLink('uiFontFamily') uiFontFamily: string = 'HarmonyOS Sans';
   @Prop active: boolean = false;
   onTap: () => void = () => {};
+  onNewWindow: () => void = () => {};
+  @State menuOpen: boolean = false;
+
+  @Builder DockMenu() {
+    Column() {
+      Row() {
+        Text('New Window').fontFamily(this.uiFontFamily)
+          .fontSize(12)
+          .fontColor('#DCDCDC')
+          .layoutWeight(1)
+      }
+      .width('100%')
+      .height(28)
+      .padding({ left: 12, right: 10 })
+      .onClick(() => {
+        this.menuOpen = false;
+        this.onNewWindow();
+      })
+    }
+    .width(150)
+    .padding({ top: 4, bottom: 4 })
+    .backgroundColor('#252526')
+    .border({ width: 1, color: '#454545' })
+    .borderRadius(6)
+    .shadow({ radius: 16, color: '#80000000', offsetX: 0, offsetY: 6 })
+  }
 
   build() {
     Column() {
@@ -131,6 +206,25 @@ struct FlowBarIcon {
       width: { left: 3 },
       color: this.active ? '#0097FB' : '#00000000'
     })
+    .onMouse((e: MouseEvent) => {
+      if (e.button === MouseButton.Right && e.action === MouseAction.Press) {
+        e.stopPropagation();
+        this.menuOpen = true;
+      }
+    })
+    .bindPopup(this.menuOpen, {
+      builder: this.DockMenu,
+      placement: Placement.Right,
+      enableArrow: false,
+      popupColor: '#252526',
+      radius: 6,
+      backgroundBlurStyle: BlurStyle.NONE,
+      onStateChange: (e) => {
+        if (!e.isVisible) {
+          this.menuOpen = false;
+        }
+      }
+    })
     .onClick(() => {
       this.onTap();
     })
@@ -143,6 +237,32 @@ struct GitBarIcon {
   @Prop active: boolean = false;
   @Prop count: number = 0;
   onTap: () => void = () => {};
+  onNewWindow: () => void = () => {};
+  @State menuOpen: boolean = false;
+
+  @Builder DockMenu() {
+    Column() {
+      Row() {
+        Text('New Window').fontFamily(this.uiFontFamily)
+          .fontSize(12)
+          .fontColor('#DCDCDC')
+          .layoutWeight(1)
+      }
+      .width('100%')
+      .height(28)
+      .padding({ left: 12, right: 10 })
+      .onClick(() => {
+        this.menuOpen = false;
+        this.onNewWindow();
+      })
+    }
+    .width(150)
+    .padding({ top: 4, bottom: 4 })
+    .backgroundColor('#252526')
+    .border({ width: 1, color: '#454545' })
+    .borderRadius(6)
+    .shadow({ radius: 16, color: '#80000000', offsetX: 0, offsetY: 6 })
+  }
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
@@ -168,6 +288,25 @@ struct GitBarIcon {
       width: { left: 3 },
       color: this.active ? '#0097FB' : '#00000000'
     })
+    .onMouse((e: MouseEvent) => {
+      if (e.button === MouseButton.Right && e.action === MouseAction.Press) {
+        e.stopPropagation();
+        this.menuOpen = true;
+      }
+    })
+    .bindPopup(this.menuOpen, {
+      builder: this.DockMenu,
+      placement: Placement.Right,
+      enableArrow: false,
+      popupColor: '#252526',
+      radius: 6,
+      backgroundBlurStyle: BlurStyle.NONE,
+      onStateChange: (e) => {
+        if (!e.isVisible) {
+          this.menuOpen = false;
+        }
+      }
+    })
     .onClick(() => {
       this.onTap();
     })
@@ -185,6 +324,7 @@ struct Index {
   @StorageLink('autoSave') autoSave: boolean = false;
   @State gearMenu: boolean = false;
   @State hoverGear: string = '';
+  @State explorerHover: string = '';
   @State tabMenuOpen: boolean = false;
   @State tabMenuId: string = '';
   @State tabMenuX: number = 0;
@@ -215,6 +355,7 @@ struct Index {
   private subHideTimer: number = -1;
   private labelXs: number[] = [0, 0, 0, 0, 0, 0, 0, 0];
   @StorageLink('startupPath') startupPath: string = '';
+  @StorageLink('diffStats') diffStats: string = '';
 
   @State tabs: TabItem[] = [];
   @State editorId: string = '';
@@ -243,6 +384,7 @@ struct Index {
   private syncing: boolean = false;
   private sideStart: number = 0;
   private monitor: InputEventMonitor | undefined = undefined;
+  private termKeys: TerminalKeyProxy = new TerminalKeyProxy();
   private ctrlDown: boolean = false;
   private shiftDown: boolean = false;
   private altDown: boolean = false;
@@ -253,13 +395,7 @@ struct Index {
 
   aboutToAppear(): void {
     this.flowProjectKey = 'flowProjectRoot_' + this.winToken;
-    const knownRoot: string | undefined = AppStorage.get<string>(this.flowProjectKey);
-    if (knownRoot === undefined || knownRoot.length === 0) {
-      const cur0: ProjectInfo | undefined = loadCurrentProject();
-      if (cur0 !== undefined) {
-        AppStorage.setOrCreate(this.flowProjectKey, cur0.root);
-      }
-    }
+    AppStorage.setOrCreate(this.flowProjectKey, '');
     this.mgr.onHost = (up: boolean) => {
       this.hostUp = up;
     };
@@ -268,7 +404,8 @@ struct Index {
     };
     try {
       this.monitor = this.getUIContext().addLocalInputEventMonitor(
-        InputEventSubTypeMask.KEY_DOWN | InputEventSubTypeMask.KEY_UP,
+        InputEventSubTypeMask.KEY_DOWN | InputEventSubTypeMask.KEY_UP
+          | InputEventSubTypeMask.LEFT_MOUSE_DOWN,
         (wrapper: RawInputEventWrapper): InputEventInterceptResult => {
           return this.onRawInput(wrapper);
         });
@@ -433,6 +570,7 @@ struct Index {
     if (this.rootPath.length === 0) {
       this.rootPath = this.workspace;
     }
+    this.bindFlowProject(this.rootPath, true);
     this.restoreSession();
     // Listen on the launch port: when openroad connects, its GUI becomes a
     // tab.  Nothing else has to be running for the workbench to open.
@@ -613,6 +751,12 @@ struct Index {
     this.sync();
   }
 
+  // Opening from the Explorer tree should not pollute the Open Recent list.
+  private openFileFromTree(path: string): void {
+    this.mgr.openFile(path);
+    this.sync();
+  }
+
   private openStartupFile(path: string): void {
     hilog.info(0x0000, TAG, 'open file %{public}s', path);
     this.openFile(path);
@@ -766,6 +910,34 @@ struct Index {
     }
   }
 
+  // Keep the Flow panel tied to the folder the workbench has open.  Opening
+  // a plain directory must not keep showing the previously used project.
+  private bindFlowProject(path: string, quiet: boolean = false): void {
+    if (this.flowProjectKey.length === 0) {
+      return;
+    }
+    const p: ProjectInfo | undefined =
+      path.length > 0 && path.indexOf('://') < 0 ? loadProjectAt(path) : undefined;
+    if (p !== undefined) {
+      AppStorage.setOrCreate(this.flowProjectKey, p.root);
+      saveCurrentProject(p.root);
+    } else if (path.indexOf('://') >= 0) {
+      const local: string = path.substring(path.indexOf('://') + 3);
+      const lp: ProjectInfo | undefined = loadProjectAt(local);
+      if (lp !== undefined) {
+        AppStorage.setOrCreate(this.flowProjectKey, lp.root);
+        saveCurrentProject(lp.root);
+      } else {
+        AppStorage.setOrCreate(this.flowProjectKey, '');
+      }
+    } else {
+      AppStorage.setOrCreate(this.flowProjectKey, '');
+    }
+    if (!quiet) {
+      this.refreshFlowProject();
+    }
+  }
+
   private windowProject(): ProjectInfo | undefined {
     if (this.flowProjectKey.length > 0) {
       const root: string | undefined = AppStorage.get<string>(this.flowProjectKey);
@@ -905,18 +1077,48 @@ struct Index {
     });
   }
 
+  private async openBundledFlowDir(): Promise<void> {
+    try {
+      const ok: boolean = await ensureRuntime();
+      if (!ok) {
+        this.showNotice('Open Flow Directory', 'Runtime assets failed to extract.');
+        return;
+      }
+      const dir: string = orfsRuntimeRoot() + '/flow';
+      if (!exists(dir)) {
+        this.showNotice('Open Flow Directory', 'Flow directory not found: ' + dir);
+        return;
+      }
+      this.changeRoot(dir);
+      this.panel = PANEL_FILES;
+      this.sideVisible = true;
+    } catch (e) {
+      this.showNotice('Open Flow Directory', localErrorText(e));
+    }
+  }
+
+  private async openBundledPdkDir(): Promise<void> {
+    try {
+      const ok: boolean = await ensurePdks();
+      if (!ok) {
+        this.showNotice('Open PDK Directory', 'PDK assets failed to extract.');
+        return;
+      }
+      const dir: string = orfsPdkRoot();
+      if (!exists(dir)) {
+        this.showNotice('Open PDK Directory', 'PDK directory not found: ' + dir);
+        return;
+      }
+      this.changeRoot(dir);
+      this.panel = PANEL_FILES;
+      this.sideVisible = true;
+    } catch (e) {
+      this.showNotice('Open PDK Directory', localErrorText(e));
+    }
+  }
+
   private flowOpenProject(): void {
-    const p: ProjectInfo | undefined = this.requireProject('Open Project');
-    if (p === undefined) {
-      return;
-    }
-    if (!exists(p.root)) {
-      this.showNotice('Open Project', 'Project folder does not exist: ' + p.root);
-      return;
-    }
-    this.changeRoot(p.root);
-    this.panel = PANEL_FILES;
-    this.sideVisible = true;
+    this.flowOpenFolder();
   }
 
   private promptOpenExample(exampleId: string): void {
@@ -937,6 +1139,22 @@ struct Index {
           this.openExampleInNewWindow(exampleId);
         }
       }
+    });
+  }
+
+  private openNewWindow(): void {
+    const host: common.UIAbilityContext | undefined =
+      this.getUIContext().getHostContext() as common.UIAbilityContext;
+    if (host === undefined) {
+      this.showNotice('New Window', 'Ability context is unavailable.');
+      return;
+    }
+    const want: Want = {
+      bundleName: host.abilityInfo.bundleName,
+      abilityName: 'WorkbenchAbility'
+    };
+    host.startAbility(want).catch((e: Object) => {
+      this.showNotice('New Window', 'Could not create a new window.');
     });
   }
 
@@ -989,7 +1207,12 @@ struct Index {
         this.showNotice('New Project from Example', 'Runtime or example assets failed to extract.');
         return;
       }
-      const p: ProjectInfo | undefined = await createProjectFromExample(exampleId);
+      const uri: string = await pickFolder();
+      if (uri.length === 0) {
+        return;
+      }
+      persistUri(uri).then(() => {}).catch(() => {});
+      const p: ProjectInfo | undefined = await createProjectFromExample(exampleId, uri);
       if (p === undefined) {
         this.showNotice('New Project from Example', 'Could not create project.');
         return;
@@ -1200,6 +1423,18 @@ struct Index {
     }
   }
 
+  private openGitGraph(): void {
+    let repo: string = this.gitRepoRoot;
+    if (repo.length === 0 && this.rootPath.length > 0) {
+      repo = localPathOf(this.rootPath);
+    }
+    if (repo.length === 0) {
+      return;
+    }
+    this.mgr.openRepo(repo);
+    this.sync();
+  }
+
   private openShortcuts(): void {
     this.mgr.openShortcuts();
     this.sync();
@@ -1214,11 +1449,114 @@ struct Index {
 
   private saveCurrent(): void {
     const t: TabItem | undefined = this.editorTab();
-    if (t === undefined || t.kind !== TabKind.EDITOR || !t.dirty) {
+    if (t === undefined) {
+      return;
+    }
+    if (t.kind === TabKind.EDITOR && !t.dirty) {
+      return;
+    }
+    if (t.kind !== TabKind.EDITOR && t.kind !== TabKind.DIFF) {
       return;
     }
     const cur: number | undefined = AppStorage.get<number>('saveTick');
     AppStorage.setOrCreate('saveTick', (cur === undefined ? 0 : cur) + 1);
+  }
+
+  private diffAction(name: string): void {
+    AppStorage.setOrCreate('diffAction', name);
+    const cur: number | undefined = AppStorage.get<number>('diffActionTick');
+    AppStorage.setOrCreate('diffActionTick', (cur === undefined ? 0 : cur) + 1);
+  }
+
+  private openActiveDiffFile(): void {
+    const t: TabItem | undefined = this.editorTab();
+    if (t === undefined || t.kind !== TabKind.DIFF) {
+      return;
+    }
+    this.openFile(t.path + '/' + t.file);
+  }
+
+  @Builder DiffTabActions() {
+    Row() {
+      if (this.diffStats.length > 0) {
+        Text(this.diffStats).fontFamily(this.uiFontFamily)
+          .fontSize(11)
+          .fontColor('#C8C8C8')
+          .padding({ left: 6, right: 6 })
+      }
+      Text('\u2191').fontFamily(this.uiFontFamily)
+        .fontSize(14)
+        .fontColor('#C8C8C8')
+        .width(26)
+        .height(28)
+        .textAlign(TextAlign.Center)
+        .borderRadius(3)
+        .onClick(() => {
+          this.diffAction('prev');
+        })
+      Text('\u2193').fontFamily(this.uiFontFamily)
+        .fontSize(14)
+        .fontColor('#C8C8C8')
+        .width(26)
+        .height(28)
+        .textAlign(TextAlign.Center)
+        .borderRadius(3)
+        .onClick(() => {
+          this.diffAction('next');
+        })
+      Text('\u2197').fontFamily(this.uiFontFamily)
+        .fontSize(14)
+        .fontColor('#C8C8C8')
+        .width(26)
+        .height(28)
+        .textAlign(TextAlign.Center)
+        .borderRadius(3)
+        .onClick(() => {
+          this.openActiveDiffFile();
+        })
+      if (this.editorTab() !== undefined) {
+        if (this.editorTab()!.commit === '\u005f\u005fworktree'
+            || this.editorTab()!.commit === '\u005f\u005funtracked') {
+          Text('Stage Changes').fontFamily(this.uiFontFamily)
+            .fontSize(11)
+            .fontColor('#D0D0D0')
+            .height(26)
+            .padding({ left: 8, right: 8 })
+            .borderRadius(3)
+            .backgroundColor('#2A2D2E')
+            .margin({ left: 4 })
+            .onClick(() => {
+              this.diffAction('stage');
+            })
+          Text('Discard Changes').fontFamily(this.uiFontFamily)
+            .fontSize(11)
+            .fontColor('#D0D0D0')
+            .height(26)
+            .padding({ left: 8, right: 8 })
+            .borderRadius(3)
+            .backgroundColor('#2A2D2E')
+            .margin({ left: 4 })
+            .onClick(() => {
+              this.diffAction('discard');
+            })
+        } else if (this.editorTab()!.commit === '\u005f\u005findex') {
+          Text('Unstage Changes').fontFamily(this.uiFontFamily)
+            .fontSize(11)
+            .fontColor('#D0D0D0')
+            .height(26)
+            .padding({ left: 8, right: 8 })
+            .borderRadius(3)
+            .backgroundColor('#2A2D2E')
+            .margin({ left: 4 })
+            .onClick(() => {
+              this.diffAction('unstage');
+            })
+        }
+      }
+    }
+    .height('100%')
+    .padding({ left: 4, right: 8 })
+    .alignItems(VerticalAlign.Center)
   }
 
   private editorCommand(name: string): void {
@@ -1237,6 +1575,14 @@ struct Index {
       const c: number | undefined = AppStorage.get<number>('searchFocusTick');
       AppStorage.setOrCreate('searchFocusTick', (c === undefined ? 0 : c) + 1);
     }, 180);
+  }
+
+  private revealInExplorer(path: string): void {
+    this.panel = PANEL_FILES;
+    this.sideVisible = true;
+    AppStorage.setOrCreate('explorerRevealPath', path);
+    const cur: number | undefined = AppStorage.get<number>('explorerRevealTick');
+    AppStorage.setOrCreate('explorerRevealTick', (cur === undefined ? 0 : cur) + 1);
   }
 
   private onFilesReplaced(): void {
@@ -1260,8 +1606,36 @@ struct Index {
     return false;
   }
 
+  private pointInTerminal(x: number, y: number): boolean {
+    const raw: string | undefined = AppStorage.get<string>('terminalBounds');
+    if (raw === undefined || raw.length === 0) {
+      return false;
+    }
+    const p: string[] = raw.split(',');
+    if (p.length !== 4) {
+      return false;
+    }
+    const bx: number = Number(p[0]);
+    const by: number = Number(p[1]);
+    const bw: number = Number(p[2]);
+    const bh: number = Number(p[3]);
+    if (Number.isNaN(bx) || Number.isNaN(by) || Number.isNaN(bw) || Number.isNaN(bh)) {
+      return false;
+    }
+    return x >= bx && x <= bx + bw && y >= by && y <= by + bh;
+  }
+
   private onRawInput(wrapper: RawInputEventWrapper): InputEventInterceptResult {
     const pass: InputEventInterceptResult = { action: InputEventInterceptAction.CONTINUE };
+    if (wrapper.isMouseEvent()) {
+      const me: MouseEvent | null = wrapper.asMouseEvent();
+      if (me !== null && me.action === MouseAction.Press
+          && AppStorage.get<boolean>('terminalFocused') === true
+          && !this.pointInTerminal(me.windowX, me.windowY)) {
+        AppStorage.setOrCreate('terminalFocused', false);
+      }
+      return pass;
+    }
     if (!wrapper.isKeyEvent()) {
       return pass;
     }
@@ -1270,7 +1644,27 @@ struct Index {
       return pass;
     }
     const down: boolean = e.type === KeyType.Down;
-    if (this.keyModDown(e.keyCode, down)) {
+    const mod: boolean = this.keyModDown(e.keyCode, down);
+    if (down && !mod && e.keyCode === KeyCode.KEYCODE_ESCAPE
+        && AppStorage.get<boolean>('scmCheckoutOpen') === true) {
+      const tick: number | undefined = AppStorage.get<number>('scmCheckoutCloseTick');
+      AppStorage.setOrCreate('scmCheckoutCloseTick', (tick === undefined ? 0 : tick) + 1);
+      AppStorage.setOrCreate('scmCheckoutOpen', false);
+      return { action: InputEventInterceptAction.BLOCK };
+    }
+    const handler: ((e: KeyEvent) => void) | undefined = this.termKeys.handler;
+    if (AppStorage.get<boolean>('terminalFocused') === true && handler !== undefined) {
+      if (!mod && down && AppStorage.get<boolean>('shortcutCapture') !== true) {
+        const store: ShortcutStore = ShortcutStore.instance();
+        if (store.matches(e, 'toggleTerminal', this.ctrlDown, this.shiftDown, this.altDown)) {
+          this.toggleConsole();
+          return { action: InputEventInterceptAction.BLOCK };
+        }
+      }
+      handler(e);
+      return { action: InputEventInterceptAction.BLOCK };
+    }
+    if (mod) {
       return pass;
     }
     if (!down) {
@@ -1288,6 +1682,20 @@ struct Index {
 
   private runShortcut(e: KeyEvent, ctrl: boolean, shift: boolean, alt: boolean): boolean {
     const store: ShortcutStore = ShortcutStore.instance();
+    if (AppStorage.get<boolean>('terminalFocused') === true) {
+      if (store.matches(e, 'toggleTerminal', ctrl, shift, alt)) {
+        this.toggleConsole();
+        return true;
+      }
+      return false;
+    }
+    if (ctrl && !shift && !alt && e.keyCode === KeyCode.KEYCODE_ENTER
+        && this.sideVisible && this.panel === PANEL_GIT
+        && AppStorage.get<boolean>('scmInputFocused') === true) {
+      const cur: number | undefined = AppStorage.get<number>('scmCommitTick');
+      AppStorage.setOrCreate('scmCommitTick', (cur === undefined ? 0 : cur) + 1);
+      return true;
+    }
     if (store.matches(e, 'commandPalette', ctrl, shift, alt)) {
       this.openQuickOpen('>');
     } else if (store.matches(e, 'symbolSearch', ctrl, shift, alt)) {
@@ -1296,6 +1704,8 @@ struct Index {
       this.openQuickOpen('');
     } else if (store.matches(e, 'newFile', ctrl, shift, alt)) {
       this.openPrompt('New File', '', 'newfile');
+    } else if (store.matches(e, 'newWindow', ctrl, shift, alt)) {
+      this.openNewWindow();
     } else if (store.matches(e, 'newTerminal', ctrl, shift, alt)) {
       this.newTerminal();
     } else if (store.matches(e, 'closeTab', ctrl, shift, alt)) {
@@ -1333,7 +1743,11 @@ struct Index {
     } else if (store.matches(e, 'toggleComment', ctrl, shift, alt)) {
       this.editorCommand('toggleComment');
     } else if (store.matches(e, 'find', ctrl, shift, alt)) {
-      this.openSearch('query');
+      if (this.editorKind() === TabKind.EDITOR) {
+        this.editorCommand('find');
+      } else {
+        this.openSearch('query');
+      }
     } else if (store.matches(e, 'replace', ctrl, shift, alt)) {
       this.openSearch('replace');
     } else if (store.matches(e, 'goToLine', ctrl, shift, alt)) {
@@ -1367,6 +1781,9 @@ struct Index {
     if (e.type !== KeyType.Down) {
       return;
     }
+    if (AppStorage.get<boolean>('terminalFocused') === true) {
+      return;
+    }
     const store: ShortcutStore = ShortcutStore.instance();
     if (this.quickOpen && e.keyCode === KeyCode.KEYCODE_ESCAPE) {
       e.stopPropagation();
@@ -1376,6 +1793,14 @@ struct Index {
     if (this.termMenuOpen && e.keyCode === KeyCode.KEYCODE_ESCAPE) {
       e.stopPropagation();
       this.termMenuOpen = false;
+      return;
+    }
+    if (e.keyCode === KeyCode.KEYCODE_ENTER && this.ctrlDown && !this.shiftDown && !this.altDown
+        && this.sideVisible && this.panel === PANEL_GIT
+        && AppStorage.get<boolean>('scmInputFocused') === true) {
+      e.stopPropagation();
+      const cur: number | undefined = AppStorage.get<number>('scmCommitTick');
+      AppStorage.setOrCreate('scmCommitTick', (cur === undefined ? 0 : cur) + 1);
       return;
     }
     if (store.match(e, 'commandPalette')) {
@@ -1390,6 +1815,9 @@ struct Index {
     } else if (store.match(e, 'newFile')) {
       e.stopPropagation();
       this.openPrompt('New File', '', 'newfile');
+    } else if (store.match(e, 'newWindow')) {
+      e.stopPropagation();
+      this.openNewWindow();
     } else if (store.match(e, 'newTerminal')) {
       e.stopPropagation();
       this.newTerminal();
@@ -1446,7 +1874,11 @@ struct Index {
       this.editorCommand('toggleComment');
     } else if (store.match(e, 'find')) {
       e.stopPropagation();
-      this.openSearch('query');
+      if (this.editorKind() === TabKind.EDITOR) {
+        this.editorCommand('find');
+      } else {
+        this.openSearch('query');
+      }
     } else if (store.match(e, 'replace')) {
       e.stopPropagation();
       this.openSearch('replace');
@@ -1509,11 +1941,29 @@ struct Index {
     this.rootPath = path;
   }
 
+  private closeRootFiles(): void {
+    const ids: string[] = [];
+    for (const t of this.tabs) {
+      if (t.kind === TabKind.EDITOR || t.kind === TabKind.DIFF) {
+        ids.push(t.id);
+      }
+    }
+    for (const id of ids) {
+      this.mgr.closeTab(id);
+    }
+  }
+
   // An explicit open (typed path, picker, recent entry): remember it.
   private changeRoot(path: string): void {
+    const changed: boolean = this.rootPath !== path;
     this.rootPath = path;
+    if (changed) {
+      this.closeRootFiles();
+    }
+    this.bindFlowProject(path);
     this.history.record(HistKind.DIR, path);
     this.refreshHistory();
+    this.sync();
   }
 
   private closeTab(id: string): void {
@@ -1722,7 +2172,7 @@ struct Index {
     if (t.kind === TabKind.SCHEMATIC) {
       return ['Schematic', t.title];
     }
-    let p: string = t.path;
+    let p: string = t.kind === TabKind.DIFF ? t.path + '/' + t.file : t.path;
     const scheme: number = p.indexOf('://');
     if (scheme >= 0) {
       p = p.substring(scheme + 3);
@@ -1912,7 +2362,9 @@ struct Index {
       this.MenuRow4('file:newfile', 'New File...', '', () => {
       this.openPrompt('New File', 'untitled.txt', 'newfile');
       });
-      this.DisabledRow('New Window');
+      this.MenuRow4('file:newwindow', 'New Window', 'Ctrl+Shift+N', () => {
+        this.openNewWindow();
+      });
       this.DisabledRow('New Window with Profile');
       this.MenuSep();
       this.MenuRow4('file:openfile', 'Open File...', 'Ctrl+O', () => { this.pickFile(); });
@@ -1947,7 +2399,13 @@ struct Index {
       this.MenuRow('edit:copy', 'Copy', () => { this.editorCommand('copy'); });
       this.MenuRow('edit:paste', 'Paste', () => { this.editorCommand('paste'); });
       this.MenuRow('edit:selectall', 'Select All', () => { this.editorCommand('selectAll'); });
-      this.MenuRow('edit:find', 'Find', () => { this.openSearch('query'); });
+      this.MenuRow('edit:find', 'Find', () => {
+        if (this.editorKind() === TabKind.EDITOR) {
+          this.editorCommand('find');
+        } else {
+          this.openSearch('query');
+        }
+      });
       this.MenuRow('edit:replace', 'Replace', () => { this.openSearch('replace'); });
       }
       else if (this.menuName === 'selection') {
@@ -1991,6 +2449,9 @@ struct Index {
       this.SubMenuRow('flow:example', 'Open Example Project', 'examplesOpen', 196);
       this.SubMenuRow('flow:newexample', 'New Project from Example', 'examplesNew', 222);
       this.MenuRow('flow:openfolder', 'Open Project Folder...', () => { this.flowOpenFolder(); });
+      this.MenuSep();
+      this.MenuRow('flow:opendir', 'Open Bundled Flow Directory', () => { this.openBundledFlowDir(); });
+      this.MenuRow('flow:openpdk', 'Open Bundled PDK Directory', () => { this.openBundledPdkDir(); });
       }
       else if (this.menuName === 'help') {
       this.MenuRow('help:example', 'Example Project Guide', () => {
@@ -2071,6 +2532,11 @@ struct Index {
           this.labelXs[index] = px;
         }
       })
+      .onHover((isHover: boolean) => {
+        if (isHover && this.menuName !== key) {
+          this.toggleMenu(key, index);
+        }
+      })
       .onClick(() => {
         this.toggleMenu(key, index);
       })
@@ -2119,6 +2585,9 @@ struct Index {
             this.panel = PANEL_FILES;
             this.sideVisible = true;
           }
+        },
+        onNewWindow: () => {
+          this.openNewWindow();
         }
       })
       ActivityBarIcon({
@@ -2131,6 +2600,9 @@ struct Index {
             this.panel = PANEL_SEARCH;
             this.sideVisible = true;
           }
+        },
+        onNewWindow: () => {
+          this.openNewWindow();
         }
       })
       FlowBarIcon({
@@ -2142,6 +2614,9 @@ struct Index {
             this.panel = PANEL_FLOW;
             this.sideVisible = true;
           }
+        },
+        onNewWindow: () => {
+          this.openNewWindow();
         }
       })
       GitBarIcon({
@@ -2154,6 +2629,9 @@ struct Index {
             this.panel = PANEL_GIT;
             this.sideVisible = true;
           }
+        },
+        onNewWindow: () => {
+          this.openNewWindow();
         }
       })
       Blank()
@@ -2164,6 +2642,9 @@ struct Index {
         onTap: () => {
           this.closeTabMenu();
           this.gearMenu = !this.gearMenu;
+        },
+        onNewWindow: () => {
+          this.openNewWindow();
         }
       })
     }
@@ -2463,6 +2944,9 @@ struct Index {
   private closeFolder(): void {
     this.rootPath = this.workspace;
     this.panel = PANEL_FILES;
+    this.closeRootFiles();
+    this.bindFlowProject(this.rootPath);
+    this.sync();
   }
 
   private quickWidth(): number {
@@ -2568,7 +3052,13 @@ struct Index {
     out.push(this.mkCmd('toggleComment', 'Toggle Line Comment', store.comboOf('toggleComment'),
       'toggle line comment 注释 取消注释', () => { this.editorCommand('toggleComment'); }));
     out.push(this.mkCmd('find', 'Find', store.comboOf('find'), 'find search 查找',
-      () => { this.openSearch('query'); }));
+      () => {
+        if (this.editorKind() === TabKind.EDITOR) {
+          this.editorCommand('find');
+        } else {
+          this.openSearch('query');
+        }
+      }));
     out.push(this.mkCmd('replace', 'Replace', store.comboOf('replace'), 'replace 替换',
       () => { this.openSearch('replace'); }));
     out.push(this.mkCmd('goToLine', 'Go to Line...', store.comboOf('goToLine'), 'go to line 跳转行',
@@ -2587,12 +3077,18 @@ struct Index {
       () => { this.revertFile(); }));
     out.push(this.mkCmd('newFile', 'New File...', '', 'new file create 新建文件',
       () => { this.openPrompt('New File', '', 'newfile'); }));
+    out.push(this.mkCmd('newWindow', 'New Window', store.comboOf('newWindow'),
+      'new window 新建窗口', () => { this.openNewWindow(); }));
     out.push(this.mkCmd('newTextFile', 'New Text File', '', 'new text file 新建文本文件',
       () => { this.newTextFile(); }));
     out.push(this.mkCmd('openFile', 'Open File...', store.comboOf('openFile'), 'open file 打开文件',
       () => { this.pickFile(); }));
     out.push(this.mkCmd('openFolder', 'Open Folder...', store.comboOf('openFolder'),
       'open folder 打开文件夹', () => { this.pickFolder(); }));
+    out.push(this.mkCmd('openFlowDir', 'Open Bundled Flow Directory', '',
+      'open flow directory 打开flow目录', () => { this.openBundledFlowDir(); }));
+    out.push(this.mkCmd('openPdkDir', 'Open Bundled PDK Directory', '',
+      'open pdk directory 打开pdk目录', () => { this.openBundledPdkDir(); }));
     out.push(this.mkCmd('closeFolder', 'Close Folder', '', 'close folder 关闭文件夹',
       () => { this.closeFolder(); }));
     out.push(this.mkCmd('goFile', 'Go to File...', store.comboOf('quickOpen'),
@@ -2855,6 +3351,9 @@ struct Index {
       .layoutWeight(1)
       .height('100%')
       .align(Alignment.Start)
+      if (this.editorKind() === TabKind.DIFF) {
+        this.DiffTabActions()
+      }
     }
     .width('100%')
     .height(35)
@@ -3030,20 +3529,92 @@ struct Index {
     .width('100%')
   }
 
+  private treeAction(name: string): void {
+    AppStorage.setOrCreate('treeActionName', name);
+    const cur: number | undefined = AppStorage.get<number>('treeActionTick');
+    AppStorage.setOrCreate('treeActionTick', (cur === undefined ? 0 : cur) + 1);
+  }
+
+  @Builder ExplorerHeaderButton(kind: string, action: () => void) {
+    Row() {
+      if (kind === 'file') {
+        Stack() {
+          Row()
+            .width(11)
+            .height(13)
+            .border({ width: 1, color: this.explorerHover === kind ? '#FFFFFF' : '#C5C5C5' })
+            .borderRadius(1)
+            .position({ x: 2, y: 3 })
+          Text('\u002B').fontFamily(this.uiFontFamily)
+            .fontSize(10)
+            .fontColor(this.explorerHover === kind ? '#FFFFFF' : '#C5C5C5')
+            .position({ x: 8, y: 5 })
+        }
+        .width(18)
+        .height(18)
+      } else if (kind === 'folder') {
+        Stack() {
+          Row()
+            .width(7)
+            .height(3)
+            .backgroundColor(this.explorerHover === kind ? '#FFFFFF' : '#C5C5C5')
+            .borderRadius(1)
+            .position({ x: 1, y: 3 })
+          Row()
+            .width(14)
+            .height(11)
+            .border({ width: 1, color: this.explorerHover === kind ? '#FFFFFF' : '#C5C5C5' })
+            .borderRadius(1)
+            .position({ x: 1, y: 5 })
+          Text('\u002B').fontFamily(this.uiFontFamily)
+            .fontSize(10)
+            .fontColor(this.explorerHover === kind ? '#FFFFFF' : '#C5C5C5')
+            .position({ x: 8, y: 6 })
+        }
+        .width(18)
+        .height(18)
+      } else if (kind === 'refresh') {
+        Text('\u21BB').fontFamily(this.uiFontFamily)
+          .fontSize(14)
+          .fontColor(this.explorerHover === kind ? '#FFFFFF' : '#C5C5C5')
+      } else {
+        Text('\u21E1').fontFamily(this.uiFontFamily)
+          .fontSize(14)
+          .fontColor(this.explorerHover === kind ? '#FFFFFF' : '#C5C5C5')
+      }
+    }
+    .width(24)
+    .height(24)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(3)
+    .backgroundColor(this.explorerHover === kind ? '#3C3C3C' : '#00000000')
+    .onHover((isHover: boolean) => {
+      if (isHover) {
+        this.explorerHover = kind;
+      } else if (this.explorerHover === kind) {
+        this.explorerHover = '';
+      }
+    })
+    .onClick(action)
+  }
+
   @Builder SidePanel() {
     Column() {
       if (this.panel === PANEL_FILES) {
         Row() {
           this.SideTitle()
-          Text('\u002B').fontFamily(this.uiFontFamily)
-            .fontSize(15)
-            .fontColor(C_MUTED)
-            .width(26)
-            .height(26)
-            .textAlign(TextAlign.Center)
-            .onClick(() => {
-              this.pickFile();
-            })
+          this.ExplorerHeaderButton('file', () => {
+            this.treeAction('newFile');
+          })
+          this.ExplorerHeaderButton('folder', () => {
+            this.treeAction('newFolder');
+          })
+          this.ExplorerHeaderButton('refresh', () => {
+            this.treeAction('refresh');
+          })
+          this.ExplorerHeaderButton('collapse', () => {
+            this.treeAction('collapse');
+          })
         }
         .width('100%')
         .height(35)
@@ -3053,10 +3624,10 @@ struct Index {
         FileTreePane({
           root: this.rootPath,
           onOpenFile: (path: string) => {
-            this.openFile(path);
+            this.openFileFromTree(path);
           },
           onNavigate: (path: string) => {
-            this.navigate(path);
+            this.changeRoot(path);
           },
           onOpenRoot: (path: string) => {
             this.changeRoot(path);
@@ -3092,6 +3663,12 @@ struct Index {
                       untracked: boolean) => {
             this.mgr.openDiff(repo, commit, file);
             this.sync();
+          },
+          onOpenFile: (path: string) => {
+            this.openFile(path);
+          },
+          onReveal: (path: string) => {
+            this.revealInExplorer(path);
           },
           onOpenHistory: (repo: string) => {
             this.mgr.openRepo(repo);
@@ -3239,6 +3816,7 @@ struct Index {
       } else if (this.editorKind() === TabKind.GIT) {
         GitPane({
           repo: this.editorTab()!.path,
+          scanRoot: this.rootPath,
           onOpenDiff: (repo: string, commit: string, path: string) => {
             this.mgr.openDiff(repo, commit, path);
             this.sync();
@@ -3252,6 +3830,10 @@ struct Index {
           title: this.editorTab()!.title,
           onSaved: (path: string) => {
             this.onFilesReplaced();
+          },
+          onDirty: (dirty: boolean) => {
+            this.mgr.setDirty(this.editorId, dirty);
+            this.sync();
           }
         })
       } else if (this.editorKind() === TabKind.HELP) {
@@ -3392,7 +3974,8 @@ struct Index {
           TerminalPane({
             tabId: this.consoleId,
             title: this.mgr.byId(this.consoleId) === undefined
-              ? 'Terminal' : this.mgr.byId(this.consoleId)!.title
+              ? 'Terminal' : this.mgr.byId(this.consoleId)!.title,
+            keyProxy: this.termKeys
           })
         }
         .layoutWeight(1)
@@ -3520,6 +4103,13 @@ struct Index {
             this.sideVisible = true;
           })
       }
+      Text('Git Graph').fontFamily(this.uiFontFamily)
+        .fontSize(10)
+        .fontColor('#E8F2FB')
+        .padding({ left: 6, right: 6 })
+        .onClick(() => {
+          this.openGitGraph();
+        })
       Text('GUI :' + this.viewerPort.toString()).fontFamily(this.uiFontFamily)
         .fontSize(10)
         .fontColor('#E8F2FB')
@@ -3594,6 +4184,12 @@ struct Index {
           .width('100%')
           .height(this.winH > 30 ? this.winH - 30 : 600)
           .backgroundColor('#01000000')
+          .onMouse((e: MouseEvent) => {
+            if (e.button === MouseButton.Right && e.action === MouseAction.Press) {
+              e.stopPropagation();
+              this.closeMenus();
+            }
+          })
           .onClick(() => {
             this.closeMenus();
           })
@@ -3632,6 +4228,12 @@ struct Index {
           .width('100%')
           .height('100%')
           .backgroundColor('#01000000')
+          .onMouse((e: MouseEvent) => {
+            if (e.button === MouseButton.Right && e.action === MouseAction.Press) {
+              e.stopPropagation();
+              this.gearMenu = false;
+            }
+          })
           .onClick(() => {
             this.gearMenu = false;
           })
@@ -3650,6 +4252,12 @@ struct Index {
           .width('100%')
           .height('100%')
           .backgroundColor('#01000000')
+          .onMouse((e: MouseEvent) => {
+            if (e.button === MouseButton.Right && e.action === MouseAction.Press) {
+              e.stopPropagation();
+              this.closeTabMenu();
+            }
+          })
           .onClick(() => {
             this.closeTabMenu();
           })
